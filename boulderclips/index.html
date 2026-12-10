@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BoulderClips</title>
+<meta name="description" content="Znajdź próby wspinaczkowe w nagraniach ze ścianki, zachowaj najlepsze i udostępnij je przez swój Dysk Google.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">Boulder<b>Clips</b></div>
+  <nav>
+    <a href="#/" data-nav="library">Nagrania</a>
+    <a href="#/send" data-nav="send">Do wysłania <span id="selCount" class="badge zero">0</span></a>
+    <a href="#/settings" data-nav="settings">Ustawienia</a>
+  </nav>
+  <div class="spacer"></div>
+  <div id="account" class="small muted"></div>
+</header>
+<div id="jobbar" class="jobbar" hidden></div>
+<main id="view"></main>
+
+<dialog id="player">
+  <div class="player-head">
+    <div id="plTitle"></div>
+    <button class="ghost" id="plClose" aria-label="Zamknij">✕</button>
+  </div>
+  <video id="plVideo" controls playsinline controlslist="nodownload" disablepictureinpicture></video>
+  <div id="plLoading" class="muted"></div>
+  <div class="player-foot">
+    <button class="ghost" id="plPrev">← Poprzednia</button>
+    <div class="row"><label class="bigcheck"><input type="checkbox" id="plKeep"> 💾 Dla mnie</label>
+      <label class="bigcheck"><input type="checkbox" id="plSel"> ✉ Wyślij</label></div>
+    <button class="ghost" id="plNext">Następna →</button>
+  </div>
+  <div class="player-tags">
+    <div id="plTags" class="tags"></div>
+    <input id="plNewTag" placeholder="+ dodaj tag (Enter)">
+    <input id="plNote" placeholder="Notatka do tej próby">
+  </div>
+</dialog>
+
+<dialog id="ask" class="ask"><div id="askBody"></div><div id="askBtns" class="row" style="justify-content:flex-end;margin-top:16px"></div></dialog>
+<div id="toast"></div>
+<noscript><p style="padding:30px">BoulderClips wymaga włączonego JavaScriptu.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

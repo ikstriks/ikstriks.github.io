@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BoulderClips – automatyczne sprzątanie Dysku</title><link rel="stylesheet" href="style.css">
+<style>main{max-width:860px} pre{background:var(--panel2);padding:14px;border-radius:8px;overflow:auto;font-size:13px} ol li{margin:6px 0}</style></head>
+<body><header><div class="brand">Boulder<b>Clips</b></div><nav><a href="./">← Wróć do aplikacji</a></nav></header>
+<main><h1>Automatyczne sprzątanie wysłanych folderów (opcjonalne)</h1>
+<p>Strona BoulderClips usuwa przeterminowane foldery za każdym razem, gdy się na niej zalogujesz. Jeśli chcesz, żeby znikały
+<b>także wtedy, gdy nie otwierasz strony</b>, zainstaluj ten mały skrypt na swoim koncie Google. Działa w chmurze Google, za darmo, raz dziennie ok. 3:00.</p>
+<ol>
+<li>Wejdź na <a href="https://script.google.com/create" target="_blank" style="color:var(--accent)">script.google.com/create</a> (otworzy się nowy projekt).</li>
+<li>Kliknij <b>Kopiuj skrypt</b> poniżej, w edytorze zaznacz całą zawartość (Ctrl+A) i wklej (Ctrl+V). Zapisz (Ctrl+S).</li>
+<li>Z listy funkcji u góry wybierz <b>install</b> i kliknij <b>Uruchom</b>.</li>
+<li>Google poprosi o zgodę: wybierz konto → <i>Zaawansowane</i> → <i>Przejdź do projektu</i> → <b>Zezwól</b>. To Twój własny skrypt – ma dostęp do Twojego Dysku, bo musi przenosić wygasłe foldery do kosza.</li>
+</ol>
+<p><button class="primary" id="copy">Kopiuj skrypt</button></p>
+<pre id="code">/**
+ * BoulderClips – automatyczne sprzątanie udostępnionych folderów.
+ *
+ * Instalacja (jednorazowo):
+ *  1. script.google.com → Nowy projekt → wklej ten plik zamiast zawartości Code.gs → Zapisz.
+ *  2. Wybierz funkcję &quot;install&quot; i kliknij Uruchom (zezwól na dostęp do Dysku).
+ *
+ * Co robi: raz dziennie (ok. 3:00) przegląda folder &quot;BoulderClips – udostępnienia&quot;
+ * i przenosi do kosza każdy podfolder, którego opis zawiera &quot;expires=RRRR-MM-DD&quot; z datą w przeszłości.
+ * Kosz Dysku sam opróżnia się po 30 dniach. Ustaw PERMANENT = true, żeby usuwać od razu na stałe
+ * (wymaga włączenia usługi zaawansowanej &quot;Drive API&quot; w edytorze: Usługi → Drive API).
+ */
+var ROOT_NAME = &#x27;BoulderClips – udostępnienia&#x27;;
+var PERMANENT = false;
+
+function cleanup() {
+  var today = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), &#x27;yyyy-MM-dd&#x27;);
+  var roots = DriveApp.getFoldersByName(ROOT_NAME);
+  var removed = [];
+  while (roots.hasNext()) {
+    var children = roots.next().getFolders();
+    while (children.hasNext()) {
+      var f = children.next();
+      var m = /expires=(\d{4}-\d{2}-\d{2})/.exec(f.getDescription() || &#x27;&#x27;);
+      if (m &amp;&amp; m[1] &lt; today) {
+        if (PERMANENT) { Drive.Files.remove(f.getId()); } else { f.setTrashed(true); }
+        removed.push(f.getName() + &#x27; (termin &#x27; + m[1] + &#x27;)&#x27;);
+      }
+    }
+  }
+  console.log(removed.length ? &#x27;Usunięto: &#x27; + removed.join(&#x27;, &#x27;) : &#x27;Nic do usunięcia.&#x27;);
+}
+
+function install() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === &#x27;cleanup&#x27;) ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger(&#x27;cleanup&#x27;).timeBased().everyDays(1).atHour(3).create();
+  cleanup();
+  console.log(&#x27;Zainstalowano codzienne sprzątanie (ok. 3:00).&#x27;);
+}
+</pre>
+</main>
+<script>document.getElementById("copy").onclick=async()=>{await navigator.clipboard.writeText(document.getElementById("code").textContent);document.getElementById("copy").textContent="Skopiowano ✓";};</script>
+</body></html>
