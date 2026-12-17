@@ -147,3 +147,8 @@ header .spacer { flex:1 }
 .tl-title { padding-left:10px; border-left:4px solid var(--c) }
 .tl-times { font-variant-numeric:tabular-nums }
 .tg-b.on.keep { background:#d9a441; color:#111 } .tg-b.on.send { background:var(--accent); color:#111 }
+
+/* top */
+.tag.top { background:rgba(240,168,64,.2); color:#f0c060; font-weight:600 }
+.att .tg.top.on { background:#f0a840; border-color:#f0a840; color:#111 }
+.tg-b.on.top { background:#f0a840; color:#111 }

@@ -144,16 +144,17 @@ async function uniqueFile(dir, name) {
   const stem = name.replace(/\.mp4$/i, ""); let n = name, i = 2;
   while (true) { try { await dir.getFileHandle(n); n = `${stem} (${i++}).mp4`; } catch { return dir.getFileHandle(n, { create: true }); } }
 }
+const whoOf = (persons, pid) => (persons.find(p => p.id === pid)?.name) || (pid == null ? "nieznana osoba" : `osoba ${pid}`);
 function keepName(v, a, persons) {
-  const who = (persons.find(p => p.id === a.person)?.name) || `osoba ${a.person}`;
+  const who = whoOf(persons, a.person);
   const bald = a.tags.find(t => t.startsWith("bald "))?.split(" ·")[0];
-  return safe(`${recDate(v)} ${who} - próba ${attNo(v, a)}${bald ? ` (${bald})` : ""}`) + ".mp4";
+  return safe(`${a.top ? "TOP " : ""}${recDate(v)} ${who} - próba ${attNo(v, a)}${bald ? ` (${bald})` : ""}`) + ".mp4";
 }
-async function finishVideo(v, { deleteOriginal, interactive = true } = {}) {
+// saves the "for me" clips; the original recording is never deleted by the page
+async function finishVideo(v, { interactive = true } = {}) {
   const keep = v.result.attempts.filter(a => a.keep);
   const root = keep.length ? await keepRoot(interactive) : null;
   if (keep.length && !root) throw new Error("Wybierz folder na swoje klipy (Ustawienia).");
-  if (deleteOriginal) await fileOf(v, true);            // ask for write access now, while the user is here
   addJob("finish", "Zapisuję moje klipy: " + v.name, async j => {
     const { file, m } = await mp4Of(v); const saved = [];
     const dir = root && !root.downloads ? await root.getDirectoryHandle(recDate(v), { create: true }) : await navigator.storage.getDirectory();
@@ -168,26 +169,26 @@ async function finishVideo(v, { deleteOriginal, interactive = true } = {}) {
       }
       saved.push(name);
     }
-    if (deleteOriginal) { j.message = "Usuwam oryginał…"; await v.handle.remove(); mp4Cache.delete(v.id); }
     await store.update("videos", v.id, x => ({ ...x, kept: saved, keepDir: root ? (root.downloads ? "Pobrane" : `${root.name}\\${recDate(v)}`) : null,
-      ...(deleteOriginal ? { status: "finished", finished: Date.now() } : {}) }));
-    toast(`Zapisano ${plural(saved.length, "klip", "klipy", "klipów")}${deleteOriginal ? ", oryginał usunięty" : ""}`);
+    }));
+    toast(`Zapisano ${plural(saved.length, "klip", "klipy", "klipów")}`);
   }, { video: v.id });
 }
 
 // ------------------------------------------------------------------ sending to Drive
-async function sendClips({ email, items, title, message, days, quality, finish }) {
+async function sendClips({ emails, items, title, message, days, quality, finish }) {
   await G.signIn(true);                                   // fresh 1 h token from the user's click
   const exp = new Date(Date.now() + days * 864e5).toISOString().slice(0, 10);
   for (const it of items) await store.update("videos", it.video, v => { v.result.attempts.find(a => a.id === it.attempt).selected = false; return v; });
   refreshBadge();
   const vids = [...new Set(items.map(i => i.video))];
   let ok = false;
-  addJob("share", `Wysyłka do ${email}`, async j => {
+  const who = emails.length > 1 ? `${emails[0]} i ${emails.length - 1} ${emails.length - 1 === 1 ? "inna osoba" : "inne osoby"}` : emails[0];
+  addJob("share", `Wysyłka do ${who}`, async j => {
     const opfs = await navigator.storage.getDirectory(); let folder = null;
     try {
       j.message = "Tworzę folder na Dysku…";
-      folder = await G.createShareFolder(title, exp, { bcemail: email, bcclips: String(items.length) });
+      folder = await G.createShareFolder(title, exp, { bcemail: (emails[0] + (emails.length > 1 ? ` +${emails.length - 1}` : "")).slice(0, 100), bcclips: String(items.length) });
       for (const [i, it] of items.entries()) {
         if (j.cancel) throw new Cancelled();
         const v = await store.get("videos", it.video), a = v.result.attempts.find(x => x.id === it.attempt), { file, m } = await mp4Of(v);
@@ -200,9 +201,9 @@ async function sendClips({ email, items, title, message, days, quality, finish }
         await opfs.removeEntry(tmp.name).catch(() => {});      // the sent copy is not kept on this computer
       }
       j.message = "Udostępniam folder…";                       // only now does the recipient get the e-mail with the link
-      await G.share(folder.id, email, message);
+      for (const [k, e] of emails.entries()) { j.message = `Udostępniam folder (${k + 1}/${emails.length})…`; await G.share(folder.id, e, message); }
       await G.setProps(folder.id, { bcdone: "1" });
-      ok = true; toast(`Wysłano ${plural(items.length, "klip", "klipy", "klipów")} do ${email}`);
+      ok = true; toast(`Wysłano ${plural(items.length, "klip", "klipy", "klipów")} do: ${emails.join(", ")}`);
     } catch (e) {
       if (folder) await G.trash(folder.id).catch(() => {});      // never leave a half-filled folder behind
       for await (const [n] of opfs.entries()) if (n.includes(`-${j.id}-`)) await opfs.removeEntry(n).catch(() => {});
@@ -210,7 +211,7 @@ async function sendClips({ email, items, title, message, days, quality, finish }
     }
   }, { done: async success => {
     if (!success) { for (const it of items) await store.update("videos", it.video, v => { v.result.attempts.find(a => a.id === it.attempt).selected = true; return v; }); refreshBadge(); return; }
-    if (finish) for (const id of vids) { const v = await store.get("videos", id); if (v.status === "ready" && !v.result.attempts.some(a => a.selected)) await finishVideo(v, { deleteOriginal: finish === "delete", interactive: false }).catch(e => toast(e.message, true)); }
+    if (finish) for (const id of vids) { const v = await store.get("videos", id); if (v.status === "ready" && !v.result.attempts.some(a => a.selected)) await finishVideo(v, { interactive: false }).catch(e => toast(e.message, true)); }
   } });
 }
 
@@ -311,16 +312,29 @@ async function viewLibrary() {
 
 // ------------------------------------------------------------------ one recording: attempts grid
 let cur = null; const filt = { tags: new Set(), onlySel: false };
+// a person added by hand (the detector missed them or merged two people)
+async function addPerson() {
+  const s = await store.settings();
+  const ok = await ask(`<p><b>Nowa osoba</b></p><input id="newPerson" list="peopleAll" placeholder="imię, np. Kuba" style="width:100%" autocomplete="off">
+    <datalist id="peopleAll">${s.people.map(n => `<option value="${esc(n)}">`).join("")}</datalist>`, [["Anuluj", false], ["Dodaj", true, "primary"]]);
+  const name = ($("#newPerson")?.value || "").trim();
+  if (!ok) return null;
+  if (!name) throw new Error("Wpisz imię nowej osoby.");
+  const r = cur.result, id = Math.max(0, ...r.persons.map(p => p.id)) + 1;
+  r.persons.push({ id, desc: "dodana ręcznie", attempts: 0, name, manual: true });
+  if (!s.people.includes(name)) await store.saveSettings({ people: [...s.people, name] });
+  await saveCur(); return id;
+}
 const personName = pid => { const p = cur.result.persons.find(p => p.id === pid); return p ? (p.name || `osoba ${p.id}`) : "?"; };
 const displayTags = a => a.tags.filter(t => !/^osoba \d+$/.test(t));
-const visible = () => cur.result.attempts.filter(a => (!filt.onlySel || a.selected || a.keep) &&
+const visible = () => cur.result.attempts.filter(a => (!filt.onlySel || a.selected || a.keep) && (!filt.top || a.top) &&
   [...filt.tags].every(t => t.startsWith("@") ? personName(a.person) === t.slice(1) : displayTags(a).some(x => x === t || x.startsWith(t + " ·"))));
 async function saveCur() { await store.put("videos", cur.id, cur); refreshBadge(); }
 const thumbUrls = new Map();
 async function thumbUrl(aid) { const k = `${cur.id}:${aid}`; if (!thumbUrls.has(k)) { const b = await store.get("thumbs", k); thumbUrls.set(k, b ? URL.createObjectURL(b) : ""); } return thumbUrls.get(k); }
 
 async function viewVideo(id, mode) {
-  if (cur?.id !== id || !cur?.result) { cur = await store.get("videos", id); filt.tags.clear(); filt.onlySel = false; }
+  if (cur?.id !== id || !cur?.result) { cur = await store.get("videos", id); filt.tags.clear(); filt.onlySel = false; filt.top = false; }
   if (!cur?.result) { location.hash = "#/"; return; }
   if (mode === "os") return viewTimeline();
   drawVideo();
@@ -331,33 +345,35 @@ async function drawVideo() {
   const tagSet = new Set(); r.attempts.forEach(a => displayTags(a).forEach(t => tagSet.add(t.replace(/ · próba.*/, ""))));
   v.innerHTML = `<div class="row"><a href="#/" class="btn ghost">← Nagrania</a>
       <div><h1>${esc(cur.name)}</h1><div class="muted">${recDate(cur)} · ${fmtDur(cur.duration)} · ${plural(r.attempts.length, "próba", "próby", "prób")}</div></div>
-      <div class="spacer"></div>${modeSwitch("grid")}<a href="#/send" class="btn">Do wysłania →</a><button class="primary" id="finish">Zakończ: zapisz moje…</button></div>
+      <div class="spacer"></div>${modeSwitch("grid")}<a href="#/send" class="btn">Do wysłania →</a><button class="primary" id="finish">💾 Zapisz moje klipy</button></div>
     <div class="hint small" style="margin-top:10px">Przy każdej próbie: <b>💾 Dla mnie</b> – zapis w oryginalnej jakości w folderze
       ${s.keepDir ? `<code>${esc(s.keepDir.name)}\\${recDate(cur)}</code>` : "który wybierzesz"}, <b>✉ Wyślij</b> – trafi do wysyłki na Twój Dysk Google.
-      „Zakończ” zapisuje Twoje klipy i (jeśli chcesz) usuwa długie nagranie.</div>
+      „Zapisz moje klipy” wycina zaznaczone 💾 próby – długie nagranie zostaje nietknięte.</div>
     <h2>Osoby <span class="muted small">– nazwij je, np. „Ja”, żeby łatwo filtrować</span></h2>
-    <div class="persons">${r.persons.map(p => `<div class="card person"><span class="tag person">osoba ${p.id}</span>
-      <span class="muted small">${esc(p.desc)} · ${plural(r.attempts.filter(a => a.person === p.id).length, "próba", "próby", "prób")}</span>
-      <input list="people" data-person="${p.id}" value="${esc(p.name)}" placeholder="imię…"></div>`).join("")}</div>
+    <div class="persons">${r.persons.map(p => `<div class="card person"><span class="tag person">${p.manual ? "dodana" : "osoba " + p.id}</span>
+      <span class="muted small">${p.manual ? "" : esc(p.desc) + " · "}${plural(r.attempts.filter(a => a.person === p.id).length, "próba", "próby", "prób")}</span>
+      <input list="people" data-person="${p.id}" value="${esc(p.name)}" placeholder="imię…"></div>`).join("")}
+      <button class="ghost" id="addPerson">+ Dodaj osobę</button></div>
     <datalist id="people">${s.people.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
     <div class="filters"><span class="chip ${filt.onlySel ? "on" : ""}" data-only>tylko wybrane (💾/✉)</span>
+      ${r.attempts.some(a => a.top) ? `<span class="chip ${filt.top ? "on" : ""}" data-onlytop>🏆 tylko TOP</span>` : ""}
       ${r.persons.map(p => `<span class="chip ${filt.tags.has("@" + personName(p.id)) ? "on" : ""}" data-tag="@${esc(personName(p.id))}">${esc(personName(p.id))}</span>`).join("")}
       ${[...tagSet].sort().map(t => `<span class="chip ${filt.tags.has(t) ? "on" : ""}" data-tag="${esc(t)}">${esc(t)}</span>`).join("")}</div>
     <div class="grid" id="grid"></div>`;
   v.querySelectorAll("[data-person]").forEach(inp => inp.onchange = guard(async () => {
     const name = inp.value.trim(); r.persons.find(p => p.id == inp.dataset.person).name = name; await saveCur();
     if (name && !s.people.includes(name)) await store.saveSettings({ people: [...s.people, name] }); drawVideo(); }));
+  $("#addPerson").onclick = guard(async () => { if (await addPerson()) drawVideo(); });
   v.querySelectorAll("[data-tag]").forEach(c => c.onclick = () => { const t = c.dataset.tag; filt.tags.has(t) ? filt.tags.delete(t) : filt.tags.add(t); drawVideo(); });
   $("[data-only]").onclick = () => { filt.onlySel = !filt.onlySel; drawVideo(); };
+  if ($("[data-onlytop]")) $("[data-onlytop]").onclick = () => { filt.top = !filt.top; drawVideo(); };
   $("#finish").onclick = guard(async () => {
     const keep = r.attempts.filter(a => a.keep), send = r.attempts.filter(a => a.selected);
     if (send.length) throw new Error(`Próby zaznaczone „Wyślij” (${send.length}) jeszcze nie zostały wysłane – najpierw je wyślij (zakładka „Do wysłania”, tam też możesz od razu zakończyć nagranie) albo odznacz.`);
-    const c = await ask(`<p>${keep.length ? `Zapiszę ${plural(keep.length, "klip", "klipy", "klipów")} „Dla mnie” w oryginalnej jakości.` : "Nie zaznaczono żadnych klipów „Dla mnie”."}</p>
-      <p>Co zrobić z długim nagraniem <b>${esc(cur.name)}</b> (${fmtSize(cur.size)})?</p>
-      <p class="small muted">Przeglądarka nie ma dostępu do Kosza Windows – usunięcie jest <b>trwałe</b>.</p>`,
-      cur.handle ? [["Anuluj", null], ["Zostaw nagranie", "keep"], ["Usuń nagranie na stałe", "delete", "primary"]] : [["Anuluj", null], ["Zapisz klipy", "keep", "primary"]]);
-    if (!c) return;
-    await finishVideo(cur, { deleteOriginal: c === "delete" }); location.hash = "#/";
+    if (!keep.length) throw new Error("Nie zaznaczono żadnych prób „💾 Dla mnie”.");
+    if (!(await ask(`<p>Zapiszę ${plural(keep.length, "klip", "klipy", "klipów")} „Dla mnie” w oryginalnej jakości.</p>
+      <p class="small muted">Długie nagranie <b>${esc(cur.name)}</b> zostaje na dysku bez zmian.</p>`, [["Anuluj", false], ["Zapisz", true, "primary"]]))) return;
+    await finishVideo(cur);
   });
   drawGrid();
 }
@@ -368,11 +384,12 @@ async function drawGrid() {
   g.innerHTML = list.map((a, i) => `<div class="att ${a.selected ? "sel" : ""} ${a.keep ? "keep" : ""}">
       <img loading="lazy" src="${urls[i]}" data-play="${a.id}" alt="">
       <div class="play">▶</div>
-      <div class="picks"><button class="tg ${a.keep ? "on" : ""}" data-keep="${a.id}">💾 Dla mnie</button><button class="tg send ${a.selected ? "on" : ""}" data-pick="${a.id}">✉ Wyślij</button></div>
+      <div class="picks"><button class="tg ${a.keep ? "on" : ""}" data-keep="${a.id}">💾 Dla mnie</button><button class="tg send ${a.selected ? "on" : ""}" data-pick="${a.id}">✉ Wyślij</button><button class="tg top ${a.top ? "on" : ""}" data-top="${a.id}" title="Ukończona (Top)">🏆</button></div>
       <div class="body"><div class="row"><b>Próba ${attNo(cur, a)}</b><span class="muted small">${fmtT(a.start)}–${fmtT(a.end)} · ${Math.round(a.end - a.start)} s</span></div>
-      <div class="tags"><span class="tag person">${esc(personName(a.person))}</span>${a.manual ? `<span class="tag" title="Próba oznaczona ręcznie">✋ dodana ręcznie</span>` : a.autoStart != null ? `<span class="tag" title="Początek/koniec ustawione ręcznie">✂ ręcznie</span>` : ""}${displayTags(a).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+      <div class="tags">${a.top ? `<span class="tag top">🏆 TOP</span>` : ""}<span class="tag person">${esc(personName(a.person))}</span>${a.manual ? `<span class="tag" title="Próba oznaczona ręcznie">✋ dodana ręcznie</span>` : a.autoStart != null ? `<span class="tag" title="Początek/koniec ustawione ręcznie">✂ ręcznie</span>` : ""}${displayTags(a).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       ${a.note ? `<div class="small muted" style="margin-top:6px">📝 ${esc(a.note)}</div>` : ""}</div></div>`).join("");
   g.querySelectorAll("[data-pick]").forEach(p => p.onclick = guard(async () => { const a = cur.result.attempts.find(x => x.id == p.dataset.pick); a.selected = !a.selected; await saveCur(); drawGrid(); }));
+  g.querySelectorAll("[data-top]").forEach(p => p.onclick = guard(async () => { const a = cur.result.attempts.find(x => x.id == p.dataset.top); a.top = !a.top; await saveCur(); drawVideo(); }));
   g.querySelectorAll("[data-keep]").forEach(p => p.onclick = guard(async () => { const a = cur.result.attempts.find(x => x.id == p.dataset.keep); a.keep = !a.keep; await saveCur(); drawGrid(); }));
   g.querySelectorAll("[data-play]").forEach(i => i.onclick = guard(() => openPlayer(+i.dataset.play)));
 }
@@ -393,6 +410,7 @@ async function openPlayer(id) {
   vid.onerror = () => $("#plLoading").textContent = "Ta przeglądarka nie odtworzy tego nagrania (kodek HEVC). Klip i tak możesz zapisać lub wysłać.";
   vid.currentTime = a.start; vid.play().catch(() => {});
   $("#plSel").checked = a.selected; $("#plSel").onchange = guard(async e => { a.selected = e.target.checked; await saveCur(); drawGrid(); });
+  $("#plTop").checked = !!a.top; $("#plTop").onchange = guard(async e => { a.top = e.target.checked; await saveCur(); drawGrid(); });
   $("#plKeep").checked = !!a.keep; $("#plKeep").onchange = guard(async e => { a.keep = e.target.checked; await saveCur(); drawGrid(); });
   $("#plNote").value = a.note || ""; $("#plNote").onchange = guard(async e => { a.note = e.target.value; await saveCur(); drawGrid(); });
   const drawTags = () => { $("#plTags").innerHTML = displayTags(a).map(t => `<span class="tag">${esc(t)}<span class="x" data-rmtag="${esc(t)}">✕</span></span>`).join("");
@@ -435,7 +453,7 @@ $("#player").addEventListener("close", () => $("#plVideo").pause());
 document.addEventListener("keydown", e => {
   if (!$("#player").open || e.target.tagName === "INPUT") return;
   if (e.key === "ArrowRight") stepPlayer(1); if (e.key === "ArrowLeft") stepPlayer(-1);
-  if (e.key.toLowerCase() === "k") $("#plKeep").click();
+  if (e.key.toLowerCase() === "k") $("#plKeep").click(); if (e.key.toLowerCase() === "t") $("#plTop").click();
   if (e.key === "[") $("#plSetStart").click(); if (e.key === "]") $("#plSetEnd").click();
   if (e.key === " " && e.shiftKey) { e.preventDefault(); $("#plSel").click(); }
 });
@@ -473,11 +491,10 @@ async function viewTimeline() {
     <div class="card tl-panel" id="tlPanel"></div>
     <div class="hint small" style="margin-top:12px">Skróty: <b>spacja</b> start/pauza · <b>←/→</b> 1 s · <b>Shift+←/→</b> 5 s · <b>,</b> / <b>.</b> klatka ·
       <b>N</b>/<b>P</b> następna/poprzednia próba · <b>M</b> oznacz początek/koniec nowej próby · <b>[</b> <b>]</b> początek/koniec tutaj ·
-      <b>S</b> podziel · <b>Delete</b> usuń próbę · <b>Ctrl+Z</b> cofnij · <b>Esc</b> przerwij oznaczanie</div>`;
+      <b>S</b> podziel · <b>T</b> top · <b>Delete</b> usuń próbę · <b>Ctrl+Z</b> cofnij · <b>Esc</b> przerwij oznaczanie</div>`;
   const vid = $("#tlVideo");
   tl = { vid, want: null, pend: null, selId: null, drag: null, scrub: false, undo: [], key: "", D: cur.duration || 1, w0: 0 };
-  $("#tlLegend").innerHTML = r.persons.map(p => `<span><i style="background:${pColor(p.id)}"></i>${esc(personName(p.id))}</span>`).join("") +
-    `<span><i class="manual"></i>dodane ręcznie</span>`;
+  tlLegend();
   vid.muted = true;
   vid.onloadedmetadata = () => { if (isFinite(vid.duration)) tl.D = vid.duration; tlRender(true); };
   vid.onerror = () => { const m = $("#tlMsg"); m.hidden = false; m.textContent = "Ta przeglądarka nie odtworzy tego nagrania (kodek HEVC). Granice prób i tak możesz zmieniać na osi."; };
@@ -497,6 +514,10 @@ async function viewTimeline() {
   tlRender(true);
   const loop = () => { if (!tl || tl.vid !== vid || !document.body.contains(vid)) return; tlRender(false); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
+}
+function tlLegend() {
+  $("#tlLegend").innerHTML = cur.result.persons.map(p => `<span><i style="background:${pColor(p.id)}"></i>${esc(personName(p.id))}</span>`).join("") +
+    `<span><i class="manual"></i>dodane ręcznie</span><span>🏆 top</span>`;
 }
 const tlNow = () => tl.want ?? tl.vid.currentTime;
 function tlSeek(t) {
@@ -521,11 +542,11 @@ function tlRender(force) {
   if (!tl) return;
   const t = tlNow(), a = tlCurrent(), at = cur.result.attempts;
   if (!tl.drag && !tl.scrub) tl.w0 = Math.max(0, Math.min(tl.D - 60, t - 30));
-  const key = JSON.stringify([at.map(x => [x.id, x.start, x.end, x.person, x.keep, x.selected, !!x.manual]), a?.id, tl.pend != null, tl.undo.length]);
+  const key = JSON.stringify([at.map(x => [x.id, x.start, x.end, x.person, x.keep, x.selected, !!x.manual, !!x.top]), a?.id, tl.pend != null, tl.undo.length]);
   if (force || (key !== tl.key && !tl.drag)) {         // structure changed: rebuild segments, handles and the panel (never under a dragged handle)
     tl.key = key;
     for (const el of [$("#tlAll"), $("#tlZoom")]) {
-      el.innerHTML = at.map(x => `<div class="tl-seg ${x.manual ? "manual" : ""} ${x === a ? "on" : ""} ${x.keep ? "keep" : ""} ${x.selected ? "send" : ""}" data-id="${x.id}" style="--c:${pColor(x.person)}">${el.id === "tlZoom" ? `<span>${attNo(cur, x)}</span>` : ""}</div>`).join("") +
+      el.innerHTML = at.map(x => `<div class="tl-seg ${x.manual ? "manual" : ""} ${x === a ? "on" : ""} ${x.keep ? "keep" : ""} ${x.selected ? "send" : ""}" data-id="${x.id}" style="--c:${pColor(x.person)}">${el.id === "tlZoom" ? `<span>${attNo(cur, x)}${x.top ? " 🏆" : ""}</span>` : x.top ? "🏆" : ""}</div>`).join("") +
         (a ? `<div class="tl-h" data-edge="start" title="Przeciągnij początek"></div><div class="tl-h" data-edge="end" title="Przeciągnij koniec"></div>` : "") +
         `<div class="tl-seg pend" hidden></div><div class="tl-ph"></div>`;
       el.querySelectorAll(".tl-h").forEach(h => h.onpointerdown = e => tlDragStart(e, el, h.dataset.edge, a));
@@ -560,16 +581,21 @@ function tlPanel(a) {
   P.innerHTML = `<div class="row"><b class="tl-title" style="--c:${pColor(a.person)}">Próba ${attNo(cur, a)}</b>
       ${a.manual ? `<span class="tag">✋ dodana ręcznie</span>` : a.autoStart != null ? `<span class="tag">✂ poprawiona</span>` : ""}
       <span class="tl-times muted"></span>
-      <select id="tlPerson" title="Kto się wspina">${r.persons.map(p => `<option value="${p.id}" ${p.id === a.person ? "selected" : ""}>${esc(personName(p.id))}</option>`).join("")}<option value="" ${a.person == null ? "selected" : ""}>? nieznana osoba</option></select>
+      <select id="tlPerson" title="Kto się wspina">${r.persons.map(p => `<option value="${p.id}" ${p.id === a.person ? "selected" : ""}>${esc(personName(p.id))}</option>`).join("")}<option value="" ${a.person == null ? "selected" : ""}>? nieznana osoba</option><option value="new">+ nowa osoba…</option></select>
       <div class="spacer"></div>
-      <button class="tg-b ${a.keep ? "on keep" : ""}" id="tlKeep">💾 Dla mnie</button><button class="tg-b ${a.selected ? "on send" : ""}" id="tlSend">✉ Wyślij</button></div>
+      <button class="tg-b ${a.top ? "on top" : ""}" id="tlTop" title="Ukończona – skrót: T">🏆 Top</button><button class="tg-b ${a.keep ? "on keep" : ""}" id="tlKeep">💾 Dla mnie</button><button class="tg-b ${a.selected ? "on send" : ""}" id="tlSend">✉ Wyślij</button></div>
     <div class="row" style="margin-top:10px">
       <button id="tlSetS" title="Skrót: [">⇤ Początek tutaj</button><button id="tlSetE" title="Skrót: ]">Koniec tutaj ⇥</button>
       <button class="ghost" id="tlSplit" title="Skrót: S">✂ Podziel tutaj</button>
       <button class="ghost" id="tlMerge" ${r.attempts.indexOf(a) < r.attempts.length - 1 ? "" : "disabled"}>⛓ Połącz z następną</button>
       ${a.autoStart != null && !a.manual ? `<button class="ghost" id="tlReset">↺ Przywróć automatyczne</button>` : ""}
       <div class="spacer"></div><button class="ghost danger" id="tlDel" title="Skrót: Delete">🗑 ${a.manual ? "Usuń próbę" : "To nie próba – usuń"}</button></div>`;
-  $("#tlPerson").onchange = guard(e => tlEdit(() => { a.person = e.target.value === "" ? null : +e.target.value; }));
+  $("#tlPerson").onchange = guard(async e => {
+    let v = e.target.value;
+    if (v === "new") { v = await addPerson(); if (v == null) { tlRender(true); return; } tlLegend(); }
+    await tlEdit(() => { a.person = v === "" ? null : +v; });
+  });
+  $("#tlTop").onclick = guard(() => tlEdit(() => { a.top = !a.top; }));
   $("#tlKeep").onclick = guard(() => tlEdit(() => { a.keep = !a.keep; }));
   $("#tlSend").onclick = guard(() => tlEdit(() => { a.selected = !a.selected; }));
   $("#tlSetS").onclick = guard(() => tlSetEdge(a, "start", tlNow()));
@@ -665,7 +691,7 @@ document.addEventListener("keydown", e => {
     ".": () => { tl.vid.pause(); tlSeek(tlNow() + fr); }, ",": () => { tl.vid.pause(); tlSeek(tlNow() - fr); },
     "n": () => tlJump(1), "p": () => tlJump(-1), "m": () => guard(tlMark)(),
     "[": () => a && guard(tlSetEdge)(a, "start", tlNow()), "]": () => a && guard(tlSetEdge)(a, "end", tlNow()),
-    "s": () => a && guard(tlSplit)(a), "Delete": () => a && guard(tlDelete)(a),
+    "s": () => a && guard(tlSplit)(a), "t": () => a && guard(tlEdit)(() => { a.top = !a.top; }), "Delete": () => a && guard(tlDelete)(a),
     "Escape": () => { if (tl.pend != null) { tl.pend = null; tlRender(true); } },
   };
   if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "z") { e.preventDefault(); guard(tlUndo)(); return; }
@@ -677,25 +703,26 @@ document.addEventListener("keydown", e => {
 async function viewSend() {
   const vids = await store.all("videos"), s = await store.settings(), v = $("#view");
   const sel = vids.flatMap(x => (x.result?.attempts || []).filter(a => a.selected).map(a => ({ video: x.id, v: x, a,
-    person: (x.result.persons.find(p => p.id === a.person)?.name) || `osoba ${a.person}` })));
+    person: whoOf(x.result.persons, a.person) })));
   const total = sel.reduce((t, x) => t + x.a.end - x.a.start, 0), signed = G.signedIn();
   const thumbs = await Promise.all(sel.map(async x => { const b = await store.get("thumbs", `${x.video}:${x.a.id}`); return b ? URL.createObjectURL(b) : ""; }));
   v.innerHTML = `<h1>Do wysłania</h1><div class="muted">Wybrane próby trafią do nowego folderu na <b>Twoim</b> Dysku Google, udostępnionego jednej osobie. Link dostanie dopiero, gdy wyślą się wszystkie klipy.</div>
     <div class="cols" style="margin-top:18px"><div>
       <h2 style="margin-top:0">Wybrane próby: ${sel.length} (razem ${fmtDur(total)})</h2>
       <div class="selist">${sel.length ? sel.map((x, i) => `<div class="card selitem"><img src="${thumbs[i]}" data-goto="${x.video}">
-        <div style="flex:1;min-width:0"><b>${i + 1}. Próba ${attNo(x.v, x.a)}</b> · ${esc(x.person)} · ${Math.round(x.a.end - x.a.start)} s
+        <div style="flex:1;min-width:0"><b>${i + 1}. Próba ${attNo(x.v, x.a)}</b>${x.a.top ? ` <span class="tag top">🏆 TOP</span>` : ""} · ${esc(x.person)} · ${Math.round(x.a.end - x.a.start)} s
           <div class="small muted">${esc(x.v.name)} · ${fmtT(x.a.start)}–${fmtT(x.a.end)}</div>
-          <input class="small" data-label="${i}" value="${esc(`${recDate(x.v)} ${x.person} - próba ${attNo(x.v, x.a)}`)}" style="width:100%;margin-top:4px" title="Nazwa pliku na Dysku"></div>
+          <input class="small" data-label="${i}" value="${esc(`${x.a.top ? "TOP " : ""}${recDate(x.v)} ${x.person} - próba ${attNo(x.v, x.a)}`)}" style="width:100%;margin-top:4px" title="Nazwa pliku na Dysku"></div>
         <button class="ghost" data-unsel="${x.video}:${x.a.id}">✕</button></div>`).join("") : `<div class="card empty">Nic nie wybrano. Otwórz nagranie i zaznacz „✉ Wyślij”.</div>`}</div>
     </div><div><div class="card form">
       ${signed ? "" : `<div class="hint">Zaloguj się przez Google (przycisk na górze), żeby wysyłać na swój Dysk.</div>`}
-      <label>E-mail osoby, której udostępnić *<input id="email" type="email" placeholder="np. kolega@gmail.com"></label>
+      <label>Komu udostępnić * <span class="small muted">– jeden lub kilka adresów, oddziel przecinkiem, spacją lub enterem</span>
+        <textarea id="email" rows="2" placeholder="kolega@gmail.com, kolezanka@gmail.com" style="min-height:44px"></textarea></label>
       <label>Nazwa folderu<input id="title" value="Bulderowanie ${new Date().toLocaleDateString("pl-PL")}"></label>
       <label>Wiadomość (trafi w mailu od Google)<textarea id="msg" placeholder="Cześć, tu nagrania z dzisiejszej sesji!"></textarea></label>
       <div class="row"><label style="flex:1">Usuń z Dysku po<select id="days">${[3, 7, 14, 30].map(d => `<option value="${d}" ${d == s.days ? "selected" : ""}>${d} dniach</option>`).join("")}</select></label>
         <label style="flex:1.4">Jakość<select id="quality"><option value="1080p">1080p H.264 (odtworzy się wszędzie)</option><option value="original" ${s.quality === "original" ? "selected" : ""}>Oryginał (bez strat, duże pliki)</option></select></label></div>
-      <label>Po wysłaniu<select id="finish"><option value="">nic więcej</option><option value="keep" selected>zapisz moje klipy 💾, nagranie zostaw</option><option value="delete">zapisz moje klipy 💾 i usuń nagranie na stałe</option></select></label>
+      <label>Po wysłaniu<select id="finish"><option value="">nic więcej</option><option value="keep" selected>zapisz też moje klipy 💾</option></select></label>
       <button class="primary" id="send" ${sel.length ? "" : "disabled"}>Wyślij ${plural(sel.length, "klip", "klipy", "klipów")} i udostępnij</button>
     </div></div></div>
     <h2>Historia udostępnień ${signed ? "" : `<span class="small muted">– zaloguj się, żeby zobaczyć</span>`}</h2><div id="shares" class="selist"></div>`;
@@ -703,18 +730,18 @@ async function viewSend() {
   v.querySelectorAll("[data-unsel]").forEach(b => b.onclick = guard(async () => { const [vid, aid] = b.dataset.unsel.split(":");
     await store.update("videos", vid, x => { x.result.attempts.find(a => a.id == aid).selected = false; return x; }); refreshBadge(); viewSend(); }));
   $("#send").onclick = guard(async () => {
-    const email = $("#email").value.trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { $("#email").focus(); throw new Error("Podaj poprawny e-mail odbiorcy."); }
+    const emails = [...new Set($("#email").value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))];
+    const bad = emails.filter(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+    if (!emails.length) { $("#email").focus(); throw new Error("Podaj e-mail odbiorcy."); }
+    if (bad.length) { $("#email").focus(); throw new Error(`Popraw ${bad.length > 1 ? "adresy" : "adres"}: ${bad.join(", ")}`); }
     const items = sel.map((x, i) => ({ video: x.video, attempt: x.a.id, filename: `${String(i + 1).padStart(2, "0")} - ${safe($(`[data-label="${i}"]`).value || "próba " + x.a.id)}.mp4` }));
     const finish = $("#finish").value, days = +$("#days").value, quality = $("#quality").value;
     if (finish) { const need = vids.filter(x => items.some(i => i.video === x.id) && x.result.attempts.some(a => a.keep)); if (need.length) await keepRoot(true); }
-    if (finish === "delete") for (const x of vids.filter(x => items.some(i => i.video === x.id))) await fileOf(x, true);
-    const ok = await ask(`<p>Wysłać ${plural(items.length, "klip", "klipy", "klipów")} na Twój Dysk Google i udostępnić folder dla <b>${esc(email)}</b>?</p>
-      <p class="small muted">E-mail od Google z linkiem pójdzie dopiero po wysłaniu wszystkich klipów. Folder usunie się po ${days} dniach.
-      ${finish === "delete" ? "<br><b>Po udanej wysyłce nagrania zostaną usunięte na stałe</b> (Twoje klipy 💾 zapiszą się wcześniej)." : ""}</p>`, [["Anuluj", false], ["Wyślij", true, "primary"]]);
+    const ok = await ask(`<p>Wysłać ${plural(items.length, "klip", "klipy", "klipów")} na Twój Dysk Google i udostępnić folder dla: <b>${emails.map(esc).join(", ")}</b>?</p>
+      <p class="small muted">E-mail od Google z linkiem pójdzie dopiero po wysłaniu wszystkich klipów. Folder usunie się po ${days} dniach.</p>`, [["Anuluj", false], ["Wyślij", true, "primary"]]);
     if (!ok) return;
     await store.saveSettings({ days, quality });
-    await sendClips({ email, items, title: $("#title").value || "Bulderowanie", message: $("#msg").value, days, quality, finish });
+    await sendClips({ emails, items, title: $("#title").value || "Bulderowanie", message: $("#msg").value, days, quality, finish });
     toast("Wysyłanie rozpoczęte – postęp na górze strony."); viewSend();
   });
   if (signed) G.listShares().then(S => { const box = $("#shares"); if (!box) return;
