@@ -14,6 +14,7 @@ const fmtDur = s => s == null ? "?" : s >= 3600 ? `${Math.floor(s / 3600)} h ${M
 const fmtDate = ts => new Date(ts).toLocaleString("pl-PL", { dateStyle: "medium", timeStyle: "short" });
 const plural = (n, one, few, many) => `${n} ${n === 1 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? few : many}`;
 const fmtSize = b => b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB";
+const attNo = (v, a) => v.result.attempts.indexOf(a) + 1;   // attempts are kept sorted by start
 const safe = s => s.replace(/[<>:"/\\|?*]+/g, "-").trim().slice(0, 120);
 function toast(msg, err = false) { const t = $("#toast"); t.textContent = msg; t.className = "on" + (err ? " err" : ""); clearTimeout(t._h); t._h = setTimeout(() => t.className = "", 4000); }
 const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { if (e?.name !== "AbortError") { console.error(e); toast(e.message || String(e), true); } } };
@@ -146,7 +147,7 @@ async function uniqueFile(dir, name) {
 function keepName(v, a, persons) {
   const who = (persons.find(p => p.id === a.person)?.name) || `osoba ${a.person}`;
   const bald = a.tags.find(t => t.startsWith("bald "))?.split(" ·")[0];
-  return safe(`${recDate(v)} ${who} - próba ${a.id}${bald ? ` (${bald})` : ""}`) + ".mp4";
+  return safe(`${recDate(v)} ${who} - próba ${attNo(v, a)}${bald ? ` (${bald})` : ""}`) + ".mp4";
 }
 async function finishVideo(v, { deleteOriginal, interactive = true } = {}) {
   const keep = v.result.attempts.filter(a => a.keep);
@@ -224,11 +225,11 @@ async function afterSignIn() { drawAccount(); G.expireOld().then(n => n && toast
 // ------------------------------------------------------------------ router
 let timer = null;
 function route() {
-  clearInterval(timer); refresh = () => {};
+  clearInterval(timer); refresh = () => {}; if (tl) { tl.vid.pause(); tl.vid.removeAttribute("src"); tl.vid.load(); tl = null; }
   const h = location.hash.slice(1) || "/";
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", (a.dataset.nav === "library" && (h === "/" || h.startsWith("/video"))) || h.startsWith("/" + a.dataset.nav)));
   if (!supported) return viewUnsupported();
-  if (h.startsWith("/video/")) return guard(viewVideo)(h.split("/")[2]);
+  if (h.startsWith("/video/")) return guard(viewVideo)(h.split("/")[2], h.split("/")[3]);
   if (h.startsWith("/send")) return guard(viewSend)();
   if (h.startsWith("/settings")) return guard(viewSettings)();
   return guard(viewLibrary)();
@@ -318,22 +319,25 @@ async function saveCur() { await store.put("videos", cur.id, cur); refreshBadge(
 const thumbUrls = new Map();
 async function thumbUrl(aid) { const k = `${cur.id}:${aid}`; if (!thumbUrls.has(k)) { const b = await store.get("thumbs", k); thumbUrls.set(k, b ? URL.createObjectURL(b) : ""); } return thumbUrls.get(k); }
 
-async function viewVideo(id) {
-  cur = await store.get("videos", id); if (!cur?.result) { location.hash = "#/"; return; }
-  filt.tags.clear(); filt.onlySel = false; drawVideo();
+async function viewVideo(id, mode) {
+  if (cur?.id !== id || !cur?.result) { cur = await store.get("videos", id); filt.tags.clear(); filt.onlySel = false; }
+  if (!cur?.result) { location.hash = "#/"; return; }
+  if (mode === "os") return viewTimeline();
+  drawVideo();
 }
+const modeSwitch = on => `<div class="seg-switch"><a href="#/video/${cur.id}" class="${on === "grid" ? "on" : ""}">▦ Próby</a><a href="#/video/${cur.id}/os" class="${on === "os" ? "on" : ""}">▬ Całe nagranie</a></div>`;
 async function drawVideo() {
   const v = $("#view"), r = cur.result, s = await store.settings();
   const tagSet = new Set(); r.attempts.forEach(a => displayTags(a).forEach(t => tagSet.add(t.replace(/ · próba.*/, ""))));
   v.innerHTML = `<div class="row"><a href="#/" class="btn ghost">← Nagrania</a>
       <div><h1>${esc(cur.name)}</h1><div class="muted">${recDate(cur)} · ${fmtDur(cur.duration)} · ${plural(r.attempts.length, "próba", "próby", "prób")}</div></div>
-      <div class="spacer"></div><a href="#/send" class="btn">Do wysłania →</a><button class="primary" id="finish">Zakończ: zapisz moje…</button></div>
+      <div class="spacer"></div>${modeSwitch("grid")}<a href="#/send" class="btn">Do wysłania →</a><button class="primary" id="finish">Zakończ: zapisz moje…</button></div>
     <div class="hint small" style="margin-top:10px">Przy każdej próbie: <b>💾 Dla mnie</b> – zapis w oryginalnej jakości w folderze
       ${s.keepDir ? `<code>${esc(s.keepDir.name)}\\${recDate(cur)}</code>` : "który wybierzesz"}, <b>✉ Wyślij</b> – trafi do wysyłki na Twój Dysk Google.
       „Zakończ” zapisuje Twoje klipy i (jeśli chcesz) usuwa długie nagranie.</div>
     <h2>Osoby <span class="muted small">– nazwij je, np. „Ja”, żeby łatwo filtrować</span></h2>
     <div class="persons">${r.persons.map(p => `<div class="card person"><span class="tag person">osoba ${p.id}</span>
-      <span class="muted small">${esc(p.desc)} · ${plural(p.attempts, "próba", "próby", "prób")}</span>
+      <span class="muted small">${esc(p.desc)} · ${plural(r.attempts.filter(a => a.person === p.id).length, "próba", "próby", "prób")}</span>
       <input list="people" data-person="${p.id}" value="${esc(p.name)}" placeholder="imię…"></div>`).join("")}</div>
     <datalist id="people">${s.people.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
     <div class="filters"><span class="chip ${filt.onlySel ? "on" : ""}" data-only>tylko wybrane (💾/✉)</span>
@@ -365,8 +369,8 @@ async function drawGrid() {
       <img loading="lazy" src="${urls[i]}" data-play="${a.id}" alt="">
       <div class="play">▶</div>
       <div class="picks"><button class="tg ${a.keep ? "on" : ""}" data-keep="${a.id}">💾 Dla mnie</button><button class="tg send ${a.selected ? "on" : ""}" data-pick="${a.id}">✉ Wyślij</button></div>
-      <div class="body"><div class="row"><b>Próba ${a.id}</b><span class="muted small">${fmtT(a.start)}–${fmtT(a.end)} · ${Math.round(a.end - a.start)} s</span></div>
-      <div class="tags"><span class="tag person">${esc(personName(a.person))}</span>${a.autoStart != null ? `<span class="tag" title="Początek/koniec ustawione ręcznie">✂ ręcznie</span>` : ""}${displayTags(a).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+      <div class="body"><div class="row"><b>Próba ${attNo(cur, a)}</b><span class="muted small">${fmtT(a.start)}–${fmtT(a.end)} · ${Math.round(a.end - a.start)} s</span></div>
+      <div class="tags"><span class="tag person">${esc(personName(a.person))}</span>${a.manual ? `<span class="tag" title="Próba oznaczona ręcznie">✋ dodana ręcznie</span>` : a.autoStart != null ? `<span class="tag" title="Początek/koniec ustawione ręcznie">✂ ręcznie</span>` : ""}${displayTags(a).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       ${a.note ? `<div class="small muted" style="margin-top:6px">📝 ${esc(a.note)}</div>` : ""}</div></div>`).join("");
   g.querySelectorAll("[data-pick]").forEach(p => p.onclick = guard(async () => { const a = cur.result.attempts.find(x => x.id == p.dataset.pick); a.selected = !a.selected; await saveCur(); drawGrid(); }));
   g.querySelectorAll("[data-keep]").forEach(p => p.onclick = guard(async () => { const a = cur.result.attempts.find(x => x.id == p.dataset.keep); a.keep = !a.keep; await saveCur(); drawGrid(); }));
@@ -377,10 +381,10 @@ async function drawGrid() {
 let plId = null, plUrl = null, plFor = null;
 async function openPlayer(id) {
   plId = id; const a = cur.result.attempts.find(x => x.id === id), d = $("#player"), vid = $("#plVideo");
-  $("#plTitle").innerHTML = `<b>Próba ${a.id}</b> <span class="muted">· ${esc(personName(a.person))} · ${fmtT(a.start)}–${fmtT(a.end)}</span>`;
+  $("#plTitle").innerHTML = `<b>Próba ${attNo(cur, a)}</b> <span class="muted">· ${esc(personName(a.person))} · ${fmtT(a.start)}–${fmtT(a.end)}</span>`;
   if (!d.open) d.showModal();
   $("#plLoading").textContent = "";
-  if (plFor !== cur.id) { if (plUrl) URL.revokeObjectURL(plUrl); plUrl = URL.createObjectURL(await fileOf(cur)); plFor = cur.id; vid.src = plUrl; }
+  if (plFor !== cur.id) { vid.src = await videoUrl(); plFor = cur.id; }
   // loop the attempt, but only when playback runs into the end – seeking past it (to move the end later) plays on freely
   let last = a.start;
   vid.ontimeupdate = () => { const t = vid.currentTime; if (last < a.end && t >= a.end && t - last < 1.5) { vid.pause(); vid.currentTime = a.start; last = a.start; return; } last = t; };
@@ -403,7 +407,7 @@ function setupTrim(a, vid) {
     $("#plStart").textContent = fmtTd(a.start); $("#plEnd").textContent = fmtTd(a.end);
     $("#plLen").textContent = `${(a.end - a.start).toFixed(1).replace(".", ",")} s`;
     $("#plTrimReset").hidden = a.autoStart == null;
-    $("#plTitle").innerHTML = `<b>Próba ${a.id}</b> <span class="muted">· ${esc(personName(a.person))} · ${fmtT(a.start)}–${fmtT(a.end)}</span>`;
+    $("#plTitle").innerHTML = `<b>Próba ${attNo(cur, a)}</b> <span class="muted">· ${esc(personName(a.person))} · ${fmtT(a.start)}–${fmtT(a.end)}</span>`;
   };
   const set = guard(async (which, t) => {
     if (a.autoStart == null) { a.autoStart = a.start; a.autoEnd = a.end; }
@@ -436,6 +440,239 @@ document.addEventListener("keydown", e => {
   if (e.key === " " && e.shiftKey) { e.preventDefault(); $("#plSel").click(); }
 });
 
+// ------------------------------------------------------------------ whole recording: player with all attempts on a timeline
+const PCOL = ["#8b7ff0", "#3fbf8f", "#e0a33a", "#5aa7e8", "#e06a8f", "#b5c94a", "#4fc4c9", "#d77a4a"];
+const pColor = pid => { const i = cur.result.persons.findIndex(p => p.id === pid); return i < 0 ? "#8a9097" : PCOL[i % PCOL.length]; };
+let tl = null;
+let vidUrl = null, vidUrlFor = null;
+async function videoUrl() {
+  if (vidUrlFor !== cur.id) { if (vidUrl) URL.revokeObjectURL(vidUrl); vidUrl = URL.createObjectURL(await fileOf(cur)); vidUrlFor = cur.id; plFor = null; }
+  return vidUrl;
+}
+async function viewTimeline() {
+  const r = cur.result, v = $("#view");
+  v.innerHTML = `<div class="row"><a href="#/" class="btn ghost">← Nagrania</a>
+      <div><h1>${esc(cur.name)}</h1><div class="muted" id="tlSub"></div></div>
+      <div class="spacer"></div>${modeSwitch("os")}<a href="#/send" class="btn">Do wysłania →</a></div>
+    <div class="tl-stage"><video id="tlVideo" playsinline disablepictureinpicture></video><div id="tlMsg" class="tl-msg" hidden></div></div>
+    <div class="row tl-ctrl">
+      <button id="tlPlay" title="Odtwórz / pauza (spacja)">▶</button>
+      <button class="ghost" id="tlPrev" title="Poprzednia próba (P)">⏮</button><button class="ghost" id="tlNext" title="Następna próba (N)">⏭</button>
+      <button class="ghost" id="tlBack" title="−5 s (Shift+←)">−5 s</button><button class="ghost" id="tlFwd" title="+5 s (Shift+→)">+5 s</button>
+      <span id="tlTime" class="tl-time"></span>
+      <select id="tlSpeed" title="Prędkość">${[0.25, 0.5, 1, 1.5, 2, 4].map(x => `<option value="${x}" ${x === 1 ? "selected" : ""}>${String(x).replace(".", ",")}×</option>`).join("")}</select>
+      <button class="ghost" id="tlMute" title="Dźwięk">🔇</button>
+      <div class="spacer"></div>
+      <button class="ghost" id="tlUndo" title="Cofnij (Ctrl+Z)" disabled>↶ Cofnij</button>
+      <button id="tlMark" title="Skrót: M"></button>
+    </div>
+    <div class="tl-label small muted"><span>Całe nagranie</span><span id="tlLegend" class="tl-legend"></span></div>
+    <div class="tl-track" id="tlAll"></div>
+    <div class="tl-label small muted"><span>Przybliżenie ±30 s – tu najdokładniej przesuwasz początek i koniec</span></div>
+    <div class="tl-track zoom" id="tlZoom"></div>
+    <div class="card tl-panel" id="tlPanel"></div>
+    <div class="hint small" style="margin-top:12px">Skróty: <b>spacja</b> start/pauza · <b>←/→</b> 1 s · <b>Shift+←/→</b> 5 s · <b>,</b> / <b>.</b> klatka ·
+      <b>N</b>/<b>P</b> następna/poprzednia próba · <b>M</b> oznacz początek/koniec nowej próby · <b>[</b> <b>]</b> początek/koniec tutaj ·
+      <b>S</b> podziel · <b>Delete</b> usuń próbę · <b>Ctrl+Z</b> cofnij · <b>Esc</b> przerwij oznaczanie</div>`;
+  const vid = $("#tlVideo");
+  tl = { vid, want: null, pend: null, selId: null, drag: null, scrub: false, undo: [], key: "", D: cur.duration || 1, w0: 0 };
+  $("#tlLegend").innerHTML = r.persons.map(p => `<span><i style="background:${pColor(p.id)}"></i>${esc(personName(p.id))}</span>`).join("") +
+    `<span><i class="manual"></i>dodane ręcznie</span>`;
+  vid.muted = true;
+  vid.onloadedmetadata = () => { if (isFinite(vid.duration)) tl.D = vid.duration; tlRender(true); };
+  vid.onerror = () => { const m = $("#tlMsg"); m.hidden = false; m.textContent = "Ta przeglądarka nie odtworzy tego nagrania (kodek HEVC). Granice prób i tak możesz zmieniać na osi."; };
+  vid.onseeked = () => { if (tl.want != null && Math.abs(vid.currentTime - tl.want) > 0.02) vid.currentTime = tl.want; else tl.want = null; };
+  vid.onplay = vid.onpause = () => $("#tlPlay").textContent = vid.paused ? "▶" : "⏸";
+  vid.onclick = () => tlToggle();
+  $("#tlPlay").onclick = tlToggle;
+  $("#tlPrev").onclick = () => tlJump(-1); $("#tlNext").onclick = () => tlJump(1);
+  $("#tlBack").onclick = () => tlSeek(tlNow() - 5); $("#tlFwd").onclick = () => tlSeek(tlNow() + 5);
+  $("#tlSpeed").onchange = e => vid.playbackRate = +e.target.value;
+  $("#tlMute").onclick = () => { vid.muted = !vid.muted; $("#tlMute").textContent = vid.muted ? "🔇" : "🔊"; };
+  $("#tlUndo").onclick = guard(tlUndo);
+  $("#tlMark").onclick = guard(tlMark);
+  for (const el of [$("#tlAll"), $("#tlZoom")]) el.onpointerdown = e => tlScrubStart(e, el);
+  vid.src = await videoUrl();
+  const start = r.attempts[0]?.start ?? 0; tlSeek(start);
+  tlRender(true);
+  const loop = () => { if (!tl || tl.vid !== vid || !document.body.contains(vid)) return; tlRender(false); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+const tlNow = () => tl.want ?? tl.vid.currentTime;
+function tlSeek(t) {
+  t = Math.min(Math.max(0, t), tl.D); tl.want = t;
+  if (!tl.vid.seeking) tl.vid.currentTime = t;           // one seek at a time: the next one starts when this one lands (onseeked)
+}
+function tlToggle() { const v = tl.vid; if (v.paused) { if (tl.want != null) v.currentTime = tl.want; v.play().catch(() => {}); } else v.pause(); }
+function tlJump(dir) {
+  const t = tlNow(), at = cur.result.attempts;
+  const n = dir > 0 ? at.find(a => a.start > t + 0.05) : [...at].reverse().find(a => a.start < t - 0.5);
+  if (n) { tl.selId = n.id; tlSeek(n.start); }
+}
+// the attempt the playhead is in (the one picked last wins when attempts overlap)
+function tlCurrent() {
+  const t = tlNow(), at = cur.result.attempts, sel = at.find(a => a.id === tl.selId);
+  if (tl.drag) return at.find(a => a.id === tl.drag.id);
+  if (sel && t >= sel.start - 0.05 && t <= sel.end + 0.05) return sel;
+  return at.find(a => t >= a.start && t <= a.end) || null;
+}
+function tlWindow(el) { return el.id === "tlAll" ? [0, tl.D] : [tl.w0, tl.w0 + Math.min(60, tl.D)]; }
+function tlRender(force) {
+  if (!tl) return;
+  const t = tlNow(), a = tlCurrent(), at = cur.result.attempts;
+  if (!tl.drag && !tl.scrub) tl.w0 = Math.max(0, Math.min(tl.D - 60, t - 30));
+  const key = JSON.stringify([at.map(x => [x.id, x.start, x.end, x.person, x.keep, x.selected, !!x.manual]), a?.id, tl.pend != null, tl.undo.length]);
+  if (force || (key !== tl.key && !tl.drag)) {         // structure changed: rebuild segments, handles and the panel (never under a dragged handle)
+    tl.key = key;
+    for (const el of [$("#tlAll"), $("#tlZoom")]) {
+      el.innerHTML = at.map(x => `<div class="tl-seg ${x.manual ? "manual" : ""} ${x === a ? "on" : ""} ${x.keep ? "keep" : ""} ${x.selected ? "send" : ""}" data-id="${x.id}" style="--c:${pColor(x.person)}">${el.id === "tlZoom" ? `<span>${attNo(cur, x)}</span>` : ""}</div>`).join("") +
+        (a ? `<div class="tl-h" data-edge="start" title="Przeciągnij początek"></div><div class="tl-h" data-edge="end" title="Przeciągnij koniec"></div>` : "") +
+        `<div class="tl-seg pend" hidden></div><div class="tl-ph"></div>`;
+      el.querySelectorAll(".tl-h").forEach(h => h.onpointerdown = e => tlDragStart(e, el, h.dataset.edge, a));
+    }
+    tlPanel(a);
+    $("#tlUndo").disabled = !tl.undo.length;
+    $("#tlMark").innerHTML = tl.pend != null ? "⚑ Oznacz koniec (M)" : "⚑ Oznacz początek (M)";
+    $("#tlMark").className = tl.pend != null ? "primary" : "";
+    $("#tlSub").textContent = `${recDate(cur)} · ${fmtDur(tl.D)} · ${plural(at.length, "próba", "próby", "prób")}`;
+  }
+  for (const el of [$("#tlAll"), $("#tlZoom")]) {           // cheap per-frame layout: only positions move
+    const [w0, w1] = tlWindow(el), W = w1 - w0, x = v => ((v - w0) / W * 100) + "%";
+    el.querySelectorAll(".tl-seg[data-id]").forEach(s => { const q = at.find(z => z.id == s.dataset.id); if (!q) return;
+      const l = Math.max(q.start, w0), rr = Math.min(q.end, w1); s.hidden = rr <= l; s.style.left = x(l); s.style.width = ((rr - l) / W * 100) + "%"; });
+    el.querySelectorAll(".tl-h").forEach(h => { const v = a[h.dataset.edge]; h.hidden = v < w0 || v > w1; h.style.left = x(v); });
+    const p = el.querySelector(".tl-seg.pend");
+    if (tl.pend != null) { const l = Math.max(Math.min(tl.pend, t), w0), rr = Math.min(Math.max(tl.pend, t), w1); p.hidden = rr <= l; p.style.left = x(l); p.style.width = ((rr - l) / W * 100) + "%"; } else p.hidden = true;
+    el.querySelector(".tl-ph").style.left = x(t);
+  }
+  $("#tlTime").textContent = `${fmtTd(t)} / ${fmtT(tl.D)}`;
+  if (a) { const st = $("#tlPanel .tl-times"); if (st) st.textContent = `${fmtTd(a.start)} – ${fmtTd(a.end)} · ${(a.end - a.start).toFixed(1).replace(".", ",")} s`; }
+}
+function tlPanel(a) {
+  const P = $("#tlPanel"), r = cur.result;
+  if (tl.pend != null) { P.innerHTML = `<div class="row"><b>Oznaczasz nową próbę</b><span class="muted">od ${fmtTd(tl.pend)} – przewiń lub puść film do jej końca i kliknij „Oznacz koniec” (M).</span>
+    <div class="spacer"></div><button class="ghost" id="tlPendX">Przerwij (Esc)</button></div>`; $("#tlPendX").onclick = () => { tl.pend = null; tlRender(true); }; return; }
+  if (!a) {
+    const n = r.attempts.find(x => x.start > tlNow());
+    P.innerHTML = `<div class="row"><span class="muted">Tu nie ma próby.${n ? ` Następna (próba ${attNo(cur, n)}) za ${Math.round(n.start - tlNow())} s.` : ""}
+      Jeśli ktoś tu się wspinał, a detektor tego nie złapał – kliknij <b>⚑ Oznacz początek</b>.</span></div>`; return;
+  }
+  P.innerHTML = `<div class="row"><b class="tl-title" style="--c:${pColor(a.person)}">Próba ${attNo(cur, a)}</b>
+      ${a.manual ? `<span class="tag">✋ dodana ręcznie</span>` : a.autoStart != null ? `<span class="tag">✂ poprawiona</span>` : ""}
+      <span class="tl-times muted"></span>
+      <select id="tlPerson" title="Kto się wspina">${r.persons.map(p => `<option value="${p.id}" ${p.id === a.person ? "selected" : ""}>${esc(personName(p.id))}</option>`).join("")}<option value="" ${a.person == null ? "selected" : ""}>? nieznana osoba</option></select>
+      <div class="spacer"></div>
+      <button class="tg-b ${a.keep ? "on keep" : ""}" id="tlKeep">💾 Dla mnie</button><button class="tg-b ${a.selected ? "on send" : ""}" id="tlSend">✉ Wyślij</button></div>
+    <div class="row" style="margin-top:10px">
+      <button id="tlSetS" title="Skrót: [">⇤ Początek tutaj</button><button id="tlSetE" title="Skrót: ]">Koniec tutaj ⇥</button>
+      <button class="ghost" id="tlSplit" title="Skrót: S">✂ Podziel tutaj</button>
+      <button class="ghost" id="tlMerge" ${r.attempts.indexOf(a) < r.attempts.length - 1 ? "" : "disabled"}>⛓ Połącz z następną</button>
+      ${a.autoStart != null && !a.manual ? `<button class="ghost" id="tlReset">↺ Przywróć automatyczne</button>` : ""}
+      <div class="spacer"></div><button class="ghost danger" id="tlDel" title="Skrót: Delete">🗑 ${a.manual ? "Usuń próbę" : "To nie próba – usuń"}</button></div>`;
+  $("#tlPerson").onchange = guard(e => tlEdit(() => { a.person = e.target.value === "" ? null : +e.target.value; }));
+  $("#tlKeep").onclick = guard(() => tlEdit(() => { a.keep = !a.keep; }));
+  $("#tlSend").onclick = guard(() => tlEdit(() => { a.selected = !a.selected; }));
+  $("#tlSetS").onclick = guard(() => tlSetEdge(a, "start", tlNow()));
+  $("#tlSetE").onclick = guard(() => tlSetEdge(a, "end", tlNow()));
+  $("#tlSplit").onclick = guard(() => tlSplit(a));
+  $("#tlMerge").onclick = guard(() => tlMerge(a));
+  if ($("#tlReset")) $("#tlReset").onclick = guard(() => tlEdit(() => { a.start = a.autoStart; a.end = a.autoEnd; delete a.autoStart; delete a.autoEnd; }));
+  $("#tlDel").onclick = guard(() => tlDelete(a));
+}
+// every change: remember the previous state for undo, apply, keep attempts in time order, save
+async function tlEdit(fn) {
+  tl.undo.push(JSON.stringify(cur.result.attempts)); if (tl.undo.length > 50) tl.undo.shift();
+  fn(); cur.result.attempts.sort((x, y) => x.start - y.start || x.id - y.id);
+  await saveCur(); tlRender(true);
+}
+async function tlUndo() {
+  const s = tl.undo.pop(); if (!s) return;
+  cur.result.attempts = JSON.parse(s); await saveCur(); tlRender(true); toast("Cofnięto");
+}
+function clampEdge(a, which, t) {
+  t = Math.round(t * 100) / 100;
+  return which === "start" ? Math.min(Math.max(0, t), a.end - 1) : Math.max(Math.min(tl.D, t), a.start + 1);
+}
+function markTrimmed(a) { if (!a.manual && a.autoStart == null) { a.autoStart = a.start; a.autoEnd = a.end; } }
+function tidyTrimmed(a) { if (a.autoStart === a.start && a.autoEnd === a.end) { delete a.autoStart; delete a.autoEnd; } }
+async function tlSetEdge(a, which, t) {
+  await tlEdit(() => { markTrimmed(a); a[which] = clampEdge(a, which, t); tidyTrimmed(a); });
+}
+const newId = () => Math.max(0, ...cur.result.attempts.map(a => a.id), cur.result.maxId || 0) + 1;
+function blankAttempt(s, e, person) {
+  const id = newId(); cur.result.maxId = id;
+  return { id, start: s, end: e, climb_start: s, climb_end: e, peak_time: (s + e) / 2, person, tags: [], auto_tags: [], keep: false, selected: false, note: "", manual: true };
+}
+async function tlThumb(a) {                  // grid picture for a new piece; failures only cost the picture
+  try { const { file, m } = await mp4Of(cur); await store.put("thumbs", `${cur.id}:${a.id}`, await thumbnail(m, file, a)); thumbUrls.delete(`${cur.id}:${a.id}`); } catch (e) { console.warn(e); }
+}
+async function tlMark() {
+  const t = tlNow();
+  if (tl.pend == null) { tl.pend = t; tlRender(true); return; }
+  const s = Math.min(tl.pend, t), e = Math.max(tl.pend, t); tl.pend = null;
+  if (e - s < 1) { tlRender(true); throw new Error("Próba musi mieć co najmniej 1 s – przewiń dalej i kliknij „Oznacz koniec” jeszcze raz."); }
+  const near = [...cur.result.attempts].sort((x, y) => Math.abs(x.start - s) - Math.abs(y.start - s))[0];
+  const a = blankAttempt(s, e, near?.person ?? null);
+  await tlEdit(() => cur.result.attempts.push(a)); tl.selId = a.id; tlSeek(s); tlRender(true);
+  toast(`Dodano próbę ${attNo(cur, a)}`); tlThumb(a);
+}
+async function tlSplit(a) {
+  const t = Math.round(tlNow() * 100) / 100;
+  if (t - a.start < 1 || a.end - t < 1) throw new Error("Ustaw odtwarzanie wewnątrz próby, co najmniej 1 s od jej początku i końca.");
+  const b = { ...blankAttempt(t, a.end, a.person), tags: [...a.tags], auto_tags: [...(a.auto_tags || [])], manual: !!a.manual, scene: a.scene,
+    climb_start: Math.max(t, a.climb_start ?? t), climb_end: a.climb_end ?? a.end, peak_time: Math.max(t, a.peak_time ?? t) };
+  if (!b.manual) { b.autoStart = a.autoStart ?? a.start; b.autoEnd = a.autoEnd ?? a.end; }
+  await tlEdit(() => { markTrimmed(a); a.end = t; a.climb_end = Math.min(a.climb_end ?? t, t); cur.result.attempts.push(b); });
+  tl.selId = b.id; toast(`Podzielono: próby ${attNo(cur, a)} i ${attNo(cur, b)}`); tlThumb(b);
+}
+async function tlMerge(a) {
+  const at = cur.result.attempts, b = at[at.indexOf(a) + 1]; if (!b) return;
+  await tlEdit(() => { markTrimmed(a); a.end = Math.max(a.end, b.end); a.climb_end = Math.max(a.climb_end ?? a.end, b.climb_end ?? b.end);
+    a.keep = a.keep || b.keep; a.selected = a.selected || b.selected; a.note = [a.note, b.note].filter(Boolean).join(" · ");
+    a.tags = [...new Set([...a.tags, ...b.tags])]; at.splice(at.indexOf(b), 1); tidyTrimmed(a); });
+  tl.selId = a.id; toast("Połączono – Ctrl+Z cofa");
+}
+async function tlDelete(a) {
+  await tlEdit(() => cur.result.attempts.splice(cur.result.attempts.indexOf(a), 1));
+  toast(`Usunięto próbę${a.keep || a.selected ? " (była zaznaczona 💾/✉)" : ""} – Ctrl+Z cofa`);
+}
+// dragging: the playhead (click/drag on the track) or an edge handle of the current attempt
+function tlTimeAt(e, el) { const r = el.getBoundingClientRect(), [w0, w1] = tlWindow(el); return w0 + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (w1 - w0); }
+function tlScrubStart(e, el) {
+  if (e.button !== 0 || e.target.classList.contains("tl-h")) return;
+  el.setPointerCapture(e.pointerId); tl.scrub = true; tl.selId = null;
+  const seg = e.target.closest(".tl-seg[data-id]"); if (seg) tl.selId = +seg.dataset.id;
+  tlSeek(tlTimeAt(e, el));
+  el.onpointermove = m => tlSeek(tlTimeAt(m, el));
+  el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; tl.scrub = false; };
+}
+function tlDragStart(e, el, edge, a) {
+  e.stopPropagation(); e.preventDefault(); e.target.setPointerCapture(e.pointerId);
+  const before = JSON.stringify(cur.result.attempts); tl.drag = { id: a.id }; tl.selId = a.id; tl.vid.pause();
+  markTrimmed(a);
+  e.target.onpointermove = m => { a[edge] = clampEdge(a, edge, tlTimeAt(m, el)); tlSeek(a[edge]); };   // the picture follows the handle
+  e.target.onpointerup = e.target.onpointercancel = guard(async () => {
+    e.target.onpointermove = null; tl.drag = null; tidyTrimmed(a);
+    if (JSON.stringify(cur.result.attempts) !== before) { tl.undo.push(before); cur.result.attempts.sort((x, y) => x.start - y.start || x.id - y.id); await saveCur(); }
+    tlRender(true);
+  });
+}
+document.addEventListener("keydown", e => {
+  if (!tl || !document.body.contains(tl.vid) || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || $("#ask").open) return;
+  const k = e.key, a = tlCurrent(), fr = 1 / 30;
+  const act = {
+    " ": () => tlToggle(), "ArrowRight": () => tlSeek(tlNow() + (e.shiftKey ? 5 : 1)), "ArrowLeft": () => tlSeek(tlNow() - (e.shiftKey ? 5 : 1)),
+    ".": () => { tl.vid.pause(); tlSeek(tlNow() + fr); }, ",": () => { tl.vid.pause(); tlSeek(tlNow() - fr); },
+    "n": () => tlJump(1), "p": () => tlJump(-1), "m": () => guard(tlMark)(),
+    "[": () => a && guard(tlSetEdge)(a, "start", tlNow()), "]": () => a && guard(tlSetEdge)(a, "end", tlNow()),
+    "s": () => a && guard(tlSplit)(a), "Delete": () => a && guard(tlDelete)(a),
+    "Escape": () => { if (tl.pend != null) { tl.pend = null; tlRender(true); } },
+  };
+  if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "z") { e.preventDefault(); guard(tlUndo)(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const f = act[k] || act[k.toLowerCase()]; if (f) { e.preventDefault(); f(); }
+});
+
 // ------------------------------------------------------------------ send
 async function viewSend() {
   const vids = await store.all("videos"), s = await store.settings(), v = $("#view");
@@ -447,9 +684,9 @@ async function viewSend() {
     <div class="cols" style="margin-top:18px"><div>
       <h2 style="margin-top:0">Wybrane próby: ${sel.length} (razem ${fmtDur(total)})</h2>
       <div class="selist">${sel.length ? sel.map((x, i) => `<div class="card selitem"><img src="${thumbs[i]}" data-goto="${x.video}">
-        <div style="flex:1;min-width:0"><b>${i + 1}. Próba ${x.a.id}</b> · ${esc(x.person)} · ${Math.round(x.a.end - x.a.start)} s
+        <div style="flex:1;min-width:0"><b>${i + 1}. Próba ${attNo(x.v, x.a)}</b> · ${esc(x.person)} · ${Math.round(x.a.end - x.a.start)} s
           <div class="small muted">${esc(x.v.name)} · ${fmtT(x.a.start)}–${fmtT(x.a.end)}</div>
-          <input class="small" data-label="${i}" value="${esc(`${recDate(x.v)} ${x.person} - próba ${x.a.id}`)}" style="width:100%;margin-top:4px" title="Nazwa pliku na Dysku"></div>
+          <input class="small" data-label="${i}" value="${esc(`${recDate(x.v)} ${x.person} - próba ${attNo(x.v, x.a)}`)}" style="width:100%;margin-top:4px" title="Nazwa pliku na Dysku"></div>
         <button class="ghost" data-unsel="${x.video}:${x.a.id}">✕</button></div>`).join("") : `<div class="card empty">Nic nie wybrano. Otwórz nagranie i zaznacz „✉ Wyślij”.</div>`}</div>
     </div><div><div class="card form">
       ${signed ? "" : `<div class="hint">Zaloguj się przez Google (przycisk na górze), żeby wysyłać na swój Dysk.</div>`}
