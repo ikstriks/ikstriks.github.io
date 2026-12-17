@@ -7,8 +7,13 @@ async function init() {
   py = await loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/" });
   await py.loadPackage("numpy");
   py.FS.mkdirTree("/bc/scipy");
-  for (const f of ["detect.py", "scipy/__init__.py", "scipy/ndimage.py"])
-    py.FS.writeFile("/bc/" + f, await (await fetch(new URL("../py/" + f, import.meta.url))).text());
+  // GitHub Pages (Jekyll) does not serve files starting with "_", so __init__.py is written here, not fetched
+  py.FS.writeFile("/bc/scipy/__init__.py", "# minimal stand-in for scipy; only what detect.py uses\n");
+  for (const f of ["detect.py", "scipy/ndimage.py"]) {
+    const r = await fetch(new URL("../py/" + f, import.meta.url));
+    if (!r.ok) throw new Error(`Nie udało się pobrać pliku ${f} (HTTP ${r.status})`);
+    py.FS.writeFile("/bc/" + f, await r.text());
+  }
   py.runPython("import sys; sys.path.insert(0, '/bc')");
   return py;
 }
