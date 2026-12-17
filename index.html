@@ -4,20 +4,62 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BoulderClips</title>
-<style>
-  body { font-family: system-ui, "Segoe UI", sans-serif; max-width: 720px; margin: 48px auto; padding: 0 20px; line-height: 1.6; color: #1d1f21 }
-  h1 { font-size: 30px } h1 b { color: #2f8f63 } a { color: #2f8f63 }
-  .go { display:inline-block; background:#2f8f63; color:#fff; padding:10px 18px; border-radius:8px; text-decoration:none; font-weight:600 }
-</style>
+<meta name="description" content="Znajdź próby wspinaczkowe w nagraniach ze ścianki, zachowaj najlepsze i udostępnij je przez swój Dysk Google.">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<h1>Boulder<b>Clips</b></h1>
-<p>BoulderClips znajduje poszczególne próby wspinaczkowe w długich nagraniach ze ścianki bulderowej.
-Pozwala je przejrzeć, zachować najlepsze na swoim komputerze i udostępnić wybranej osobie przez folder
-na <b>własnym</b> Dysku Google. Folder usuwa się automatycznie po ustalonym czasie.</p>
-<p>Nagrania są analizowane w przeglądarce, na komputerze użytkownika – nie są nigdzie wysyłane. Nie ma serwerów ani kont.</p>
-<p><a class="go" href="boulderclips/">Otwórz BoulderClips</a></p>
-<p>Wymaga aktualnej przeglądarki Google Chrome lub Microsoft Edge na komputerze.</p>
-<p><a href="privacy.html">Polityka prywatności</a></p>
+<header>
+  <div class="brand">Boulder<b>Clips</b></div>
+  <nav>
+    <a href="#/" data-nav="library">Nagrania</a>
+    <a href="#/send" data-nav="send">Do wysłania <span id="selCount" class="badge zero">0</span></a>
+    <a href="#/settings" data-nav="settings">Ustawienia</a>
+  </nav>
+  <div class="spacer"></div>
+  <div id="account" class="small muted"></div>
+</header>
+<div id="jobbar" class="jobbar" hidden></div>
+<main id="view"></main>
+
+<dialog id="player">
+  <div class="player-head">
+    <div id="plTitle"></div>
+    <button class="ghost" id="plClose" aria-label="Zamknij">✕</button>
+  </div>
+  <video id="plVideo" controls playsinline controlslist="nodownload" disablepictureinpicture></video>
+  <div id="plLoading" class="muted"></div>
+  <div class="trim" id="plTrim">
+    <div class="trim-side"><span class="muted small">Początek</span>
+      <button class="ghost" data-trim="start:-1">−1 s</button><button class="ghost" data-trim="start:-0.1">−0,1</button>
+      <b id="plStart">0:00.0</b>
+      <button class="ghost" data-trim="start:0.1">+0,1</button><button class="ghost" data-trim="start:1">+1 s</button>
+      <button id="plSetStart" title="Skrót: [">⇤ Ustaw tutaj</button></div>
+    <div class="trim-mid"><span id="plLen" class="muted small"></span>
+      <button class="ghost small" id="plTrimReset" hidden>↺ Przywróć automatyczne</button></div>
+    <div class="trim-side"><button id="plSetEnd" title="Skrót: ]">Ustaw tutaj ⇥</button>
+      <button class="ghost" data-trim="end:-1">−1 s</button><button class="ghost" data-trim="end:-0.1">−0,1</button>
+      <b id="plEnd">0:00.0</b>
+      <button class="ghost" data-trim="end:0.1">+0,1</button><button class="ghost" data-trim="end:1">+1 s</button>
+      <span class="muted small">Koniec</span></div>
+  </div>
+  <div class="hint small trim-hint">Przewiń film do miejsca, gdzie próba ma się zaczynać lub kończyć, i kliknij „Ustaw tutaj” (skróty <b>[</b> i <b>]</b>).
+    Możesz przewijać także poza obecne granice. Zmiana od razu obowiązuje przy zapisie „Dla mnie” i przy wysyłce.</div>
+  <div class="player-foot">
+    <button class="ghost" id="plPrev">← Poprzednia</button>
+    <div class="row"><label class="bigcheck"><input type="checkbox" id="plKeep"> 💾 Dla mnie</label>
+      <label class="bigcheck"><input type="checkbox" id="plSel"> ✉ Wyślij</label></div>
+    <button class="ghost" id="plNext">Następna →</button>
+  </div>
+  <div class="player-tags">
+    <div id="plTags" class="tags"></div>
+    <input id="plNewTag" placeholder="+ dodaj tag (Enter)">
+    <input id="plNote" placeholder="Notatka do tej próby">
+  </div>
+</dialog>
+
+<dialog id="ask" class="ask"><div id="askBody"></div><div id="askBtns" class="row" style="justify-content:flex-end;margin-top:16px"></div></dialog>
+<div id="toast"></div>
+<noscript><p style="padding:30px">BoulderClips wymaga włączonego JavaScriptu.</p></noscript>
+<script type="module" src="app.js"></script>
 </body>
 </html>
