@@ -17,6 +17,10 @@ def detect(pose_npz, OUT):
     W, H, DUR = int(z["W"]), int(z["H"]), float(z["duration"])
     # camera position id per pose (web version: the camera may be moved during a session); absent = one scene
     scene = z["scene"][keep].astype(int) if "scene" in z.files else np.zeros(len(t), int)
+    if len(t) < 5:                        # nobody (or almost nobody) in the picture: no attempts, nothing to fit
+        json.dump(dict(video=str(z["video"]), ground=[0.0, 0.0], grounds=[], persons=[], attempts=[]),
+                  open(OUT, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        return []
 
     P = lambda i: lm[:, i, :2]
     seg = lambda a, b: np.hypot(*(P(a) - P(b)).T)

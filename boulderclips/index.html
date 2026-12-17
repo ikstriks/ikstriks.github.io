@@ -28,6 +28,22 @@
   </div>
   <video id="plVideo" controls playsinline controlslist="nodownload" disablepictureinpicture></video>
   <div id="plLoading" class="muted"></div>
+  <div class="trim" id="plTrim">
+    <div class="trim-side"><span class="muted small">Początek</span>
+      <button class="ghost" data-trim="start:-1">−1 s</button><button class="ghost" data-trim="start:-0.1">−0,1</button>
+      <b id="plStart">0:00.0</b>
+      <button class="ghost" data-trim="start:0.1">+0,1</button><button class="ghost" data-trim="start:1">+1 s</button>
+      <button id="plSetStart" title="Skrót: [">⇤ Ustaw tutaj</button></div>
+    <div class="trim-mid"><span id="plLen" class="muted small"></span>
+      <button class="ghost small" id="plTrimReset" hidden>↺ Przywróć automatyczne</button></div>
+    <div class="trim-side"><button id="plSetEnd" title="Skrót: ]">Ustaw tutaj ⇥</button>
+      <button class="ghost" data-trim="end:-1">−1 s</button><button class="ghost" data-trim="end:-0.1">−0,1</button>
+      <b id="plEnd">0:00.0</b>
+      <button class="ghost" data-trim="end:0.1">+0,1</button><button class="ghost" data-trim="end:1">+1 s</button>
+      <span class="muted small">Koniec</span></div>
+  </div>
+  <div class="hint small trim-hint">Przewiń film do miejsca, gdzie próba ma się zaczynać lub kończyć, i kliknij „Ustaw tutaj” (skróty <b>[</b> i <b>]</b>).
+    Możesz przewijać także poza obecne granice. Zmiana od razu obowiązuje przy zapisie „Dla mnie” i przy wysyłce.</div>
   <div class="player-foot">
     <button class="ghost" id="plPrev">← Poprzednia</button>
     <div class="row"><label class="bigcheck"><input type="checkbox" id="plKeep"> 💾 Dla mnie</label>

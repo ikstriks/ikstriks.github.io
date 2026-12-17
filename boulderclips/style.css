@@ -65,6 +65,13 @@ dialog::backdrop { background:rgba(0,0,0,.75) }
 #plVideo { width:100%; max-height:66vh; background:#000; display:block }
 #plLoading { padding:6px 14px }
 .player-tags { padding:0 14px 14px; display:grid; gap:8px }
+.trim { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px 4px; flex-wrap:wrap }
+.trim-side { display:flex; align-items:center; gap:4px; flex-wrap:wrap }
+.trim-side b { font-variant-numeric:tabular-nums; min-width:58px; text-align:center }
+.trim-side button { padding:5px 8px }
+.trim-mid { display:flex; flex-direction:column; align-items:center; gap:4px }
+.trim-hint { margin:4px 14px 0 }
+.trim-hint[hidden], #plTrimReset[hidden] { display:none }
 .bigcheck { display:flex; gap:8px; align-items:center; cursor:pointer; font-weight:600 }
 .bigcheck input { width:20px; height:20px; accent-color:var(--accent) }
 

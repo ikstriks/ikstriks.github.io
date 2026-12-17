@@ -8,7 +8,8 @@ import { cutOriginal, cut1080, thumbnail } from "./lib/clips.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${Math.round(s % 60).toString().padStart(2, "0")}`; };
+const fmtT = s => { s = Math.round(Math.max(0, s)); return `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, "0")}`; };
+const fmtTd = s => { s = Math.round(Math.max(0, s) * 10) / 10; const m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; };
 const fmtDur = s => s == null ? "?" : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`;
 const fmtDate = ts => new Date(ts).toLocaleString("pl-PL", { dateStyle: "medium", timeStyle: "short" });
 const plural = (n, one, few, many) => `${n} ${n === 1 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? few : many}`;
@@ -38,12 +39,31 @@ async function fileOf(v, write = false) {
   if (!v.handle) {
     if (write) throw new Error("Ta przeglądarka nie pozwala stronie usuwać plików – usuń nagranie ręcznie.");
     const f = sessionFiles.get(v.id); if (f) return f;
-    throw new Error(`Dodaj plik ${v.name} jeszcze raz (ta przeglądarka nie pamięta plików po odświeżeniu strony).`);
+    return pickAgain(v);
   }
   const mode = write ? "readwrite" : "read";
   if ((await v.handle.queryPermission({ mode })) !== "granted" && (await v.handle.requestPermission({ mode })) !== "granted")
     throw new Error("Bez zgody przeglądarki nie mogę otworzyć pliku " + v.name + ".");
   return v.handle.getFile();
+}
+// browsers without file handles forget the file after a reload: ask for it once per session, check it is the same recording
+async function pickAgain(v) {
+  for (;;) {
+    const go = await ask(`<p>Wskaż jeszcze raz plik <b>${esc(v.name)}</b> (${fmtSize(v.size)}).</p>
+      <p class="small muted">Ta przeglądarka nie pozwala stronie zapamiętać pliku na stałe, więc po odświeżeniu strony trzeba go wskazać ponownie.
+      Twoje wyniki analizy i zaznaczenia są zachowane.${navigator.brave ? " Jak to zmienić w Brave – opis na stronie „Nagrania”." : ""}</p>`,
+      [["Anuluj", false], ["Wskaż plik…", true, "primary"]]);
+    if (!go) { const e = new Error("Anulowano"); e.name = "AbortError"; throw e; }
+    const f = await new Promise(ok => {
+      const inp = document.createElement("input"); inp.type = "file"; inp.accept = "video/mp4,video/quicktime,.mp4,.mov";
+      inp.style.display = "none"; document.body.appendChild(inp);
+      const done = f => { inp.remove(); ok(f); };
+      inp.onchange = () => done(inp.files[0] || null); inp.oncancel = () => done(null); inp.click();
+    });
+    if (!f) continue;
+    if (f.name === v.name && f.size === v.size) { sessionFiles.set(v.id, f); return f; }   // name + size: the date may differ after copying
+    toast(`To inny plik niż ${v.name}. Wskaż właściwe nagranie.`, true);
+  }
 }
 const mp4Cache = new Map();
 async function mp4Of(v) {
@@ -232,19 +252,25 @@ async function viewLibrary() {
   v.innerHTML = `<div class="row"><div><h1>Nagrania</h1>
       <div class="muted">Dodaj długie nagrania ze ścianki. Analiza działa na Twoim komputerze – nagrania nigdzie nie są wysyłane.</div></div>
       <div class="spacer"></div><button class="primary" id="pick">+ Dodaj nagrania…</button></div>
+    ${REQ.picker ? "" : `<div class="card warnbox small" style="margin:12px 0">Ta przeglądarka nie daje stronie stałego dostępu do plików: po odświeżeniu strony
+      trzeba wskazać nagranie ponownie, a klipy „Dla mnie” trafiają do Pobranych. ${navigator.brave
+        ? `<b>W Brave da się to włączyć:</b> wpisz w pasku adresu <code>brave://flags/#file-system-access-api</code>, ustaw <b>Enabled</b> i kliknij <b>Relaunch</b>. Potem dodaj nagrania jeszcze raz (wyniki analizy zostaną).`
+        : `Pełne działanie zapewnia Google Chrome lub Microsoft Edge na komputerze.`}</div>`}
     <div class="videos" id="videos"></div>`;
   const add = async items => {                 // [{file, handle|null}]
-    let n = 0;
+    let n = 0, u = 0;
     for (const { file: f, handle } of items) { const id = await store.videoId(f);
       if (!handle) sessionFiles.set(id, f);
       const old = await store.get("videos", id);
-      if (!old) { await store.put("videos", id, { id, name: f.name, size: f.size, lastModified: f.lastModified, handle, status: "new", added: Date.now() }); n++; } }
-    toast(n ? `Dodano: ${n}` : "Te nagrania już są na liście"); draw();
+      if (!old) { await store.put("videos", id, { id, name: f.name, size: f.size, lastModified: f.lastModified, handle, status: "new", added: Date.now() }); n++; }
+      else if (handle && !old.handle) { await store.update("videos", id, x => ({ ...x, handle })); u++; } }
+    toast(n ? `Dodano: ${n}` : u ? `Strona zapamięta teraz ${plural(u, "plik", "pliki", "plików")} na stałe` : "Te nagrania już są na liście"); draw();
   };
   $("#pick").onclick = guard(async () => {
     if (!REQ.picker) {
       const inp = document.createElement("input"); inp.type = "file"; inp.multiple = true; inp.accept = "video/mp4,video/quicktime,.mp4,.mov";
-      inp.onchange = guard(() => add([...inp.files].map(file => ({ file, handle: null })))); inp.click(); return;
+      inp.style.display = "none"; document.body.appendChild(inp);
+      inp.onchange = guard(async () => { inp.remove(); await add([...inp.files].map(file => ({ file, handle: null }))); }); inp.oncancel = () => inp.remove(); inp.click(); return;
     }
     const hs = await showOpenFilePicker({ id: "bc-videos", multiple: true, startIn: "videos", types: [{ description: "Nagrania wideo", accept: { "video/mp4": [".mp4", ".MP4", ".mov", ".MOV", ".m4v"] } }] });
     await add(await Promise.all(hs.map(async handle => ({ file: await handle.getFile(), handle }))));
@@ -269,7 +295,12 @@ async function viewLibrary() {
     if (box._html === html) return;               // redraw only on change, so buttons don't vanish under the cursor
     box.innerHTML = box._html = html;
     box.querySelectorAll("[data-open]").forEach(el => el.onclick = e => { if (e.target.closest("button") || !el.dataset.open) return; location.hash = "#/video/" + el.dataset.open; });
-    box.querySelectorAll("[data-an]").forEach(b => b.onclick = guard(async () => { await analyzeVideo(await store.get("videos", b.dataset.an)); draw(); }));
+    box.querySelectorAll("[data-an]").forEach(b => b.onclick = guard(async () => {
+      const x = await store.get("videos", b.dataset.an), at = x.result?.attempts || [];
+      const edits = at.filter(a => a.keep || a.selected || a.autoStart != null || a.note).length;
+      if (edits && !(await ask(`<p>Ponowna analiza zastąpi obecne próby nowymi. Znikną zaznaczenia 💾/✉, notatki i ręcznie ustawione początki/końce
+        (${plural(edits, "próba", "próby", "prób")} z Twoimi zmianami).</p>`, [["Anuluj", false], ["Analizuj ponownie", true, "primary"]]))) return;
+      await analyzeVideo(x); draw(); }));
     box.querySelectorAll("[data-rm]").forEach(b => b.onclick = guard(async () => {
       if (!(await ask("<p>Usunąć to nagranie z listy? Plik wideo zostanie na dysku – znikną tylko wyniki analizy i zaznaczenia.</p>", [["Anuluj", false], ["Usuń z listy", true, "primary"]]))) return;
       await store.del("videos", b.dataset.rm); draw(); refreshBadge(); }));
@@ -335,7 +366,7 @@ async function drawGrid() {
       <div class="play">▶</div>
       <div class="picks"><button class="tg ${a.keep ? "on" : ""}" data-keep="${a.id}">💾 Dla mnie</button><button class="tg send ${a.selected ? "on" : ""}" data-pick="${a.id}">✉ Wyślij</button></div>
       <div class="body"><div class="row"><b>Próba ${a.id}</b><span class="muted small">${fmtT(a.start)}–${fmtT(a.end)} · ${Math.round(a.end - a.start)} s</span></div>
-      <div class="tags"><span class="tag person">${esc(personName(a.person))}</span>${displayTags(a).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+      <div class="tags"><span class="tag person">${esc(personName(a.person))}</span>${a.autoStart != null ? `<span class="tag" title="Początek/koniec ustawione ręcznie">✂ ręcznie</span>` : ""}${displayTags(a).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       ${a.note ? `<div class="small muted" style="margin-top:6px">📝 ${esc(a.note)}</div>` : ""}</div></div>`).join("");
   g.querySelectorAll("[data-pick]").forEach(p => p.onclick = guard(async () => { const a = cur.result.attempts.find(x => x.id == p.dataset.pick); a.selected = !a.selected; await saveCur(); drawGrid(); }));
   g.querySelectorAll("[data-keep]").forEach(p => p.onclick = guard(async () => { const a = cur.result.attempts.find(x => x.id == p.dataset.keep); a.keep = !a.keep; await saveCur(); drawGrid(); }));
@@ -350,7 +381,11 @@ async function openPlayer(id) {
   if (!d.open) d.showModal();
   $("#plLoading").textContent = "";
   if (plFor !== cur.id) { if (plUrl) URL.revokeObjectURL(plUrl); plUrl = URL.createObjectURL(await fileOf(cur)); plFor = cur.id; vid.src = plUrl; }
-  vid.ontimeupdate = () => { if (vid.currentTime >= a.end) { vid.pause(); vid.currentTime = a.start; } };
+  // loop the attempt, but only when playback runs into the end – seeking past it (to move the end later) plays on freely
+  let last = a.start;
+  vid.ontimeupdate = () => { const t = vid.currentTime; if (last < a.end && t >= a.end && t - last < 1.5) { vid.pause(); vid.currentTime = a.start; last = a.start; return; } last = t; };
+  vid.onseeked = () => { last = vid.currentTime; };
+  setupTrim(a, vid);
   vid.onerror = () => $("#plLoading").textContent = "Ta przeglądarka nie odtworzy tego nagrania (kodek HEVC). Klip i tak możesz zapisać lub wysłać.";
   vid.currentTime = a.start; vid.play().catch(() => {});
   $("#plSel").checked = a.selected; $("#plSel").onchange = guard(async e => { a.selected = e.target.checked; await saveCur(); drawGrid(); });
@@ -361,6 +396,34 @@ async function openPlayer(id) {
   drawTags(); $("#plNewTag").value = "";
   $("#plNewTag").onkeydown = guard(async e => { if (e.key !== "Enter" || !e.target.value.trim()) return; a.tags.push(e.target.value.trim()); e.target.value = ""; await saveCur(); drawTags(); drawGrid(); });
 }
+// manual start/end. The detector's values are kept in autoStart/autoEnd so they can be restored.
+function setupTrim(a, vid) {
+  const MIN = 1, dur = () => (isFinite(vid.duration) && vid.duration) || cur.duration || Infinity;
+  const draw = () => {
+    $("#plStart").textContent = fmtTd(a.start); $("#plEnd").textContent = fmtTd(a.end);
+    $("#plLen").textContent = `${(a.end - a.start).toFixed(1).replace(".", ",")} s`;
+    $("#plTrimReset").hidden = a.autoStart == null;
+    $("#plTitle").innerHTML = `<b>Próba ${a.id}</b> <span class="muted">· ${esc(personName(a.person))} · ${fmtT(a.start)}–${fmtT(a.end)}</span>`;
+  };
+  const set = guard(async (which, t) => {
+    if (a.autoStart == null) { a.autoStart = a.start; a.autoEnd = a.end; }
+    t = Math.round(t * 100) / 100;
+    if (which === "start") a.start = Math.min(Math.max(0, t), a.end - MIN);
+    else a.end = Math.max(Math.min(dur(), t), a.start + MIN);
+    if (a.autoStart === a.start && a.autoEnd === a.end) { delete a.autoStart; delete a.autoEnd; }
+    await saveCur(); draw(); drawGrid();
+    if (which === "start" && (vid.paused || vid.currentTime < a.start)) vid.currentTime = a.start;
+  });
+  $("#plTrim").querySelectorAll("[data-trim]").forEach(b => b.onclick = () => {
+    const [which, d] = b.dataset.trim.split(":"); set(which, a[which] + +d);
+    if (which === "end") { vid.currentTime = Math.max(a.start, a.end - 2); vid.play().catch(() => {}); }
+  });
+  $("#plSetStart").onclick = () => set("start", vid.currentTime);
+  $("#plSetEnd").onclick = () => { set("end", vid.currentTime); vid.pause(); };
+  $("#plTrimReset").onclick = guard(async () => { a.start = a.autoStart; a.end = a.autoEnd; delete a.autoStart; delete a.autoEnd;
+    await saveCur(); draw(); drawGrid(); vid.currentTime = a.start; });
+  draw();
+}
 const stepPlayer = dir => { const l = visible(), i = l.findIndex(a => a.id === plId), n = l[i + dir]; if (n) guard(openPlayer)(n.id); };
 $("#plPrev").onclick = () => stepPlayer(-1); $("#plNext").onclick = () => stepPlayer(1);
 $("#plClose").onclick = () => $("#player").close();
@@ -369,6 +432,7 @@ document.addEventListener("keydown", e => {
   if (!$("#player").open || e.target.tagName === "INPUT") return;
   if (e.key === "ArrowRight") stepPlayer(1); if (e.key === "ArrowLeft") stepPlayer(-1);
   if (e.key.toLowerCase() === "k") $("#plKeep").click();
+  if (e.key === "[") $("#plSetStart").click(); if (e.key === "]") $("#plSetEnd").click();
   if (e.key === " " && e.shiftKey) { e.preventDefault(); $("#plSel").click(); }
 });
 
