@@ -39,12 +39,31 @@ async function fileOf(v, write = false) {
   if (!v.handle) {
     if (write) throw new Error("Ta przeglądarka nie pozwala stronie usuwać plików – usuń nagranie ręcznie.");
     const f = sessionFiles.get(v.id); if (f) return f;
-    throw new Error(`Dodaj plik ${v.name} jeszcze raz (ta przeglądarka nie pamięta plików po odświeżeniu strony).`);
+    return pickAgain(v);
   }
   const mode = write ? "readwrite" : "read";
   if ((await v.handle.queryPermission({ mode })) !== "granted" && (await v.handle.requestPermission({ mode })) !== "granted")
     throw new Error("Bez zgody przeglądarki nie mogę otworzyć pliku " + v.name + ".");
   return v.handle.getFile();
+}
+// browsers without file handles forget the file after a reload: ask for it once per session, check it is the same recording
+async function pickAgain(v) {
+  for (;;) {
+    const go = await ask(`<p>Wskaż jeszcze raz plik <b>${esc(v.name)}</b> (${fmtSize(v.size)}).</p>
+      <p class="small muted">Ta przeglądarka nie pozwala stronie zapamiętać pliku na stałe, więc po odświeżeniu strony trzeba go wskazać ponownie.
+      Twoje wyniki analizy i zaznaczenia są zachowane.${navigator.brave ? " Jak to zmienić w Brave – opis na stronie „Nagrania”." : ""}</p>`,
+      [["Anuluj", false], ["Wskaż plik…", true, "primary"]]);
+    if (!go) { const e = new Error("Anulowano"); e.name = "AbortError"; throw e; }
+    const f = await new Promise(ok => {
+      const inp = document.createElement("input"); inp.type = "file"; inp.accept = "video/mp4,video/quicktime,.mp4,.mov";
+      inp.style.display = "none"; document.body.appendChild(inp);
+      const done = f => { inp.remove(); ok(f); };
+      inp.onchange = () => done(inp.files[0] || null); inp.oncancel = () => done(null); inp.click();
+    });
+    if (!f) continue;
+    if (f.name === v.name && f.size === v.size) { sessionFiles.set(v.id, f); return f; }   // name + size: the date may differ after copying
+    toast(`To inny plik niż ${v.name}. Wskaż właściwe nagranie.`, true);
+  }
 }
 const mp4Cache = new Map();
 async function mp4Of(v) {
@@ -233,19 +252,25 @@ async function viewLibrary() {
   v.innerHTML = `<div class="row"><div><h1>Nagrania</h1>
       <div class="muted">Dodaj długie nagrania ze ścianki. Analiza działa na Twoim komputerze – nagrania nigdzie nie są wysyłane.</div></div>
       <div class="spacer"></div><button class="primary" id="pick">+ Dodaj nagrania…</button></div>
+    ${REQ.picker ? "" : `<div class="card warnbox small" style="margin:12px 0">Ta przeglądarka nie daje stronie stałego dostępu do plików: po odświeżeniu strony
+      trzeba wskazać nagranie ponownie, a klipy „Dla mnie” trafiają do Pobranych. ${navigator.brave
+        ? `<b>W Brave da się to włączyć:</b> wpisz w pasku adresu <code>brave://flags/#file-system-access-api</code>, ustaw <b>Enabled</b> i kliknij <b>Relaunch</b>. Potem dodaj nagrania jeszcze raz (wyniki analizy zostaną).`
+        : `Pełne działanie zapewnia Google Chrome lub Microsoft Edge na komputerze.`}</div>`}
     <div class="videos" id="videos"></div>`;
   const add = async items => {                 // [{file, handle|null}]
-    let n = 0;
+    let n = 0, u = 0;
     for (const { file: f, handle } of items) { const id = await store.videoId(f);
       if (!handle) sessionFiles.set(id, f);
       const old = await store.get("videos", id);
-      if (!old) { await store.put("videos", id, { id, name: f.name, size: f.size, lastModified: f.lastModified, handle, status: "new", added: Date.now() }); n++; } }
-    toast(n ? `Dodano: ${n}` : "Te nagrania już są na liście"); draw();
+      if (!old) { await store.put("videos", id, { id, name: f.name, size: f.size, lastModified: f.lastModified, handle, status: "new", added: Date.now() }); n++; }
+      else if (handle && !old.handle) { await store.update("videos", id, x => ({ ...x, handle })); u++; } }
+    toast(n ? `Dodano: ${n}` : u ? `Strona zapamięta teraz ${plural(u, "plik", "pliki", "plików")} na stałe` : "Te nagrania już są na liście"); draw();
   };
   $("#pick").onclick = guard(async () => {
     if (!REQ.picker) {
       const inp = document.createElement("input"); inp.type = "file"; inp.multiple = true; inp.accept = "video/mp4,video/quicktime,.mp4,.mov";
-      inp.onchange = guard(() => add([...inp.files].map(file => ({ file, handle: null })))); inp.click(); return;
+      inp.style.display = "none"; document.body.appendChild(inp);
+      inp.onchange = guard(async () => { inp.remove(); await add([...inp.files].map(file => ({ file, handle: null }))); }); inp.oncancel = () => inp.remove(); inp.click(); return;
     }
     const hs = await showOpenFilePicker({ id: "bc-videos", multiple: true, startIn: "videos", types: [{ description: "Nagrania wideo", accept: { "video/mp4": [".mp4", ".MP4", ".mov", ".MOV", ".m4v"] } }] });
     await add(await Promise.all(hs.map(async handle => ({ file: await handle.getFile(), handle }))));
